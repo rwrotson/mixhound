@@ -16,7 +16,7 @@ from mixhound.config import PACKAGED_SKILLS_DIR
 from mixhound.infrastructure.cache import MemoryCache
 from mixhound.infrastructure.skills import load_catalog
 from mixhound.models.domain import DiscoverySettings, SonicProfile
-from mixhound.models.research import ResearchOutput, ResearchSource
+from mixhound.models.research import ResearchSource, ResearchSummary
 from mixhound.services.audio import AudioMatcher
 from mixhound.services.pages import PageInspector
 from mixhound.services.pipeline import ResearchPipeline
@@ -48,7 +48,7 @@ FOUND = candidate(
     sources=[ResearchSource(url=REVIEW, claim="Slow, brushed drums", target_type="review")],
     listening_urls=[GUESSED],
 )
-ANSWER = ResearchOutput(sonic_profile=SonicProfile(summary="Hushed"), candidates=[FOUND])
+ANSWER = ResearchSummary(sonic_profile=SonicProfile(summary="Hushed"), summary="One found.")
 
 
 class FixedModels:
@@ -65,23 +65,22 @@ class FixedModels:
 
 
 async def script(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
-    """Search, then check the candidate (agentic) or read its review (pipeline), then answer."""
+    """Search, note the candidate, check it (agentic) or read its review (pipeline), answer."""
     output = info.output_tools[0]
     if "links" in output.parameters_json_schema["properties"]:
         return ModelResponse(parts=[ToolCallPart(output.name, {"links": []})])
     agentic = any(tool.name == "verify_candidates" for tool in info.function_tools)
-    second = (
-        ("verify_candidates", {"candidates": [FOUND.model_dump(mode="json")]})
-        if agentic
-        else ("fetch_page", {"url": REVIEW})
+    second: tuple[str, dict[str, object]] = (
+        ("verify_candidates", {"notes": [1]}) if agentic else ("fetch_page", {"url": REVIEW})
     )
-    steps = [
-        ("search_web", {"query": "low words"}),
-        second,
-        (output.name, ANSWER.model_dump(mode="json")),
+    steps: list[list[tuple[str, dict[str, object]]]] = [
+        [("search_web", {"query": "low words"})],
+        [("record_candidate", {"candidate": FOUND.model_dump(mode="json")})],
+        [second],
+        [(output.name, ANSWER.model_dump(mode="json"))],
     ]
-    name, args = steps[sum(isinstance(message, ModelResponse) for message in messages)]
-    return ModelResponse(parts=[ToolCallPart(name, args)])
+    step = steps[sum(isinstance(message, ModelResponse) for message in messages)]
+    return ModelResponse(parts=[ToolCallPart(name, args) for name, args in step])
 
 
 def pipeline() -> ResearchPipeline:

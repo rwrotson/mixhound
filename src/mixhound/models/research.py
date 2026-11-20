@@ -4,6 +4,8 @@ from pydantic import BaseModel, Field
 
 from mixhound.models.domain import SonicProfile
 
+type Confidence = Literal["low", "medium", "high"]
+
 
 class ResearchSource(BaseModel):
     """A source as the research agent reports it."""
@@ -39,7 +41,7 @@ class ResearchCandidate(BaseModel):
     original_title: str | None
     genres: list[str]
     similarity_score: int | None = Field(ge=0, le=100)
-    confidence: Literal["low", "medium", "high"]
+    confidence: Confidence
     # False for a real recording seen in passing (a search result, a track list) and returned
     # without its own research.
     researched: bool
@@ -51,8 +53,27 @@ class ResearchCandidate(BaseModel):
     listening_urls: list[str]
 
 
+class ScoreChange(BaseModel):
+    """A correction to one candidate note, named by its number."""
+
+    note: int
+    similarity_score: int | None = Field(default=None, ge=0, le=100)
+    confidence: Confidence | None = None
+    # Removes the note: the recording does not exist as named or does not fit after all.
+    drop: bool = False
+
+
+class ResearchSummary(BaseModel):
+    """The research agent's final answer; its candidates are the notes it recorded."""
+
+    sonic_profile: SonicProfile
+    # Two or three sentences on what was found and where.
+    summary: str
+    changes: list[ScoreChange] = Field(default_factory=list)
+
+
 class ResearchOutput(BaseModel):
-    """The research agent's structured answer."""
+    """A research's candidates, assembled by the server from the notes and the summary."""
 
     sonic_profile: SonicProfile
     candidates: list[ResearchCandidate]

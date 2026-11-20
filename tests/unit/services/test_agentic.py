@@ -124,13 +124,12 @@ async def test_delegate_runs_a_strategy_with_its_share_and_brief() -> None:
     (call, prompt) = agents.calls[0]
     assert (call.label, call.seconds, call.max_usd) == ("collaborators", 300, 1.0)
     assert '"strategy": {"name": "collaborators"' in prompt
-    assert "\nOrchestrator brief: Follow Alan Sparhawk\nInterim notes:" in prompt
+    assert "\nOrchestrator brief: Follow Alan Sparhawk\nCandidate notes:" in prompt
     assert space.state.metrics.strategies["collaborators"].candidates == 2
 
 
 async def test_delegate_keeps_notes_of_a_cut_off_strategy() -> None:
-    note = candidate(title="Noted").model_dump_json()
-    error = ResearchError("timeout", notes=[note])
+    error = ResearchError("timeout", notes=[candidate(title="Noted")])
     space, _, _ = workspace(outcomes={"traits": error})
 
     report = await space.delegate("traits", PROFILE, "", LIMITS)

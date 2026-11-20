@@ -16,7 +16,7 @@ from mixhound.models.domain import (
     DiscoveryTrack,
     SonicProfile,
 )
-from mixhound.models.research import FoundLink, LinkSearchOutput, ResearchOutput
+from mixhound.models.research import FoundLink, LinkSearchOutput, ResearchCandidate, ResearchOutput
 from mixhound.services.budgets import DEPTH_BUDGETS
 from mixhound.services.pages import PageInspector
 from mixhound.services.research import (
@@ -61,8 +61,8 @@ def output(*titles: str) -> ResearchOutput:
     )
 
 
-def notes(*titles: str) -> list[str]:
-    return [candidate(title=title).model_dump_json() for title in titles]
+def notes(*titles: str) -> list[ResearchCandidate]:
+    return [candidate(title=title) for title in titles]
 
 
 def empty_history() -> RunHistory:
@@ -97,7 +97,7 @@ async def test_research_runs_one_noted_call_within_the_run_limits() -> None:
 )
 async def test_failed_research_falls_back_to_its_notes(code: str) -> None:
     state = run_state()
-    research, _ = steps({"research": ResearchError(code, notes=[*notes("Kept"), "not json"])})
+    research, _ = steps({"research": ResearchError(code, notes=notes("Kept"))})
 
     answer = await research.research(state, "prompt")
 
@@ -110,7 +110,6 @@ async def test_failed_research_falls_back_to_its_notes(code: str) -> None:
     ("error", "cancelled"),
     [
         (ResearchError("timeout"), False),
-        (ResearchError("timeout", notes=["not json"]), False),
         (ResearchError("invalid_result"), False),
         (ResearchError("timeout", notes=notes("Lost")), True),
     ],

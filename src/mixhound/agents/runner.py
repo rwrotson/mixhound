@@ -1,5 +1,6 @@
 from typing import Protocol
 
+import structlog
 from pydantic import BaseModel
 from pydantic_ai import Agent, UsageLimits, capture_run_messages
 from pydantic_ai.messages import ModelMessage, ModelResponse, TextPart, ToolCallPart
@@ -13,13 +14,16 @@ from mixhound.agents.orchestrator import build_orchestrator
 from mixhound.agents.profiler import build_profiler
 from mixhound.agents.researcher import build_researcher
 from mixhound.models.domain import SonicProfile
-from mixhound.models.research import LinkSearchOutput, ResearchOutput
+from mixhound.models.research import LinkSearchOutput, ResearchOutput, ResearchSummary
 from mixhound.services.agentic import AgenticWorkspace
+from mixhound.services.evidence import noted_output
 from mixhound.services.research import AgentCall, Effort, ResearchError
 from mixhound.services.run_state import LlmUsage, RunState
 from mixhound.tools.deps import Toolbox, ToolDeps
 
 MAX_DETAIL = 500
+
+log = structlog.get_logger("mixhound.llm")
 
 
 class Models(Protocol):
@@ -79,7 +83,7 @@ class PydanticResearchAgents:
         """Research candidates; the research cannot work without web search."""
         if self.toolbox.search is None:
             raise ResearchError("search_unavailable", "No web search is configured")
-        return await self._run(self.researcher, state, call, prompt)
+        return await self._research(self.researcher, state, call, prompt)
 
     async def orchestrate(
         self, state: RunState, call: AgentCall, prompt: str, workspace: AgenticWorkspace
@@ -87,26 +91,46 @@ class PydanticResearchAgents:
         """Research in agentic mode; the orchestrator cannot work without web search either."""
         if self.toolbox.search is None:
             raise ResearchError("search_unavailable", "No web search is configured")
-        return await self._run(self.orchestrator, state, call, prompt, workspace)
+        return await self._research(self.orchestrator, state, call, prompt, workspace)
 
     async def profile(self, state: RunState, call: AgentCall, prompt: str) -> SonicProfile:
         """Write the references' sonic profile."""
-        return await self._run(self.profiler, state, call, prompt)
+        return await self._run(self.profiler, ToolDeps(state, call, self.toolbox), prompt)
 
     async def find_links(self, state: RunState, call: AgentCall, prompt: str) -> LinkSearchOutput:
         """Find track pages of known recordings."""
-        return await self._run(self.link_finder, state, call, prompt)
+        return await self._run(self.link_finder, ToolDeps(state, call, self.toolbox), prompt)
 
-    async def _run[Output: BaseModel](
+    async def _research(
         self,
-        agent: Agent[ToolDeps, Output],
+        agent: Agent[ToolDeps, ResearchSummary],
         state: RunState,
         call: AgentCall,
         prompt: str,
         workspace: AgenticWorkspace | None = None,
+    ) -> ResearchOutput:
+        """Run a researching call; its answer is its notes, corrected by its summary."""
+        deps = ToolDeps(state, call, self.toolbox, workspace=workspace)
+        summary = await self._run(agent, deps, prompt)
+        noted = noted_output(list(deps.notes.values()), summary)
+        log.info(
+            "research_summary",
+            run_id=str(state.run.id),
+            call=call.label,
+            notes=len(deps.notes),
+            candidates=len(noted.output.candidates),
+            changes=len(summary.changes),
+            unknown_changes=noted.unknown_changes,
+            summary=summary.summary,
+        )
+        state.answers[call.label] = noted.output.model_dump_json()
+        return noted.output
+
+    async def _run[Output: BaseModel](
+        self, agent: Agent[ToolDeps, Output], deps: ToolDeps, prompt: str
     ) -> Output:
         """Run one call; record its usage and answer, and raise failures as ResearchError."""
-        deps = ToolDeps(state, call, self.toolbox, workspace=workspace)
+        state, call = deps.state, deps.call
         usage = RunUsage()
         with capture_run_messages() as messages:
             try:
@@ -124,10 +148,11 @@ class PydanticResearchAgents:
                 )
             except Exception as error:
                 state.answers[call.label] = _answer(messages)
-                if deps.notes:
-                    state.notes[call.label] = list(deps.notes)
+                notes = list(deps.notes.values())
+                if notes:
+                    state.notes[call.label] = [note.model_dump_json() for note in notes]
                 raise ResearchError(
-                    failure_code(error), str(error)[-MAX_DETAIL:], notes=list(deps.notes)
+                    failure_code(error), str(error)[-MAX_DETAIL:], notes=notes
                 ) from error
             finally:
                 state.add_usage(call.label, _usage(usage, deps))

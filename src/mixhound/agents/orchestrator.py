@@ -3,7 +3,7 @@ from pydantic_ai import Agent
 from mixhound.agents.clock import clock
 from mixhound.agents.history import history
 from mixhound.agents.telemetry import telemetry
-from mixhound.models.research import ResearchOutput
+from mixhound.models.research import ResearchSummary
 from mixhound.tools.catalog import describe_recording
 from mixhound.tools.deps import ToolDeps
 from mixhound.tools.notes import record_candidate
@@ -11,10 +11,10 @@ from mixhound.tools.orchestration import delegate_research, lookup_reference, ve
 from mixhound.tools.web import fetch_page, search_web
 
 
-def build_orchestrator() -> Agent[ToolDeps, ResearchOutput]:
+def build_orchestrator() -> Agent[ToolDeps, ResearchSummary]:
     """The agentic-mode agent; model, instructions and limits come with each run."""
     return Agent(
-        output_type=ResearchOutput,
+        output_type=ResearchSummary,
         deps_type=ToolDeps,
         tools=[
             lookup_reference,

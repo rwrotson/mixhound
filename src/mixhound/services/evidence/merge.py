@@ -1,48 +1,56 @@
-import json
+from collections.abc import Sequence
+from dataclasses import dataclass
 
 from mixhound.models.domain import SonicProfile
-from mixhound.models.research import ResearchCandidate, ResearchOutput
+from mixhound.models.research import ResearchCandidate, ResearchOutput, ResearchSummary
 from mixhound.services.evidence.links import _split_alternate
 from mixhound.services.identity import recording_key
 
-_CANDIDATE_DEFAULTS: dict[str, object] = {
-    "artist_alt": None,
-    "title_alt": None,
-    "album": None,
-    "year": None,
-    "version_qualifier": None,
-    "original_artist": None,
-    "original_title": None,
-    "genres": [],
-    "similarity_score": None,
-    "confidence": "low",
-    "researched": True,
-    "similarities": [],
-    "differences": [],
-    "closest_reference_ids": [],
-    "discovery_paths": [],
-    "sources": [],
-    "listening_urls": [],
-}
 
-
-def notes_output(lines: list[str]) -> ResearchOutput:
-    """Candidates from interim notes written before the research was stopped."""
-    candidates: list[ResearchCandidate] = []
-    for line in lines:
-        try:
-            data = json.loads(line)
-            if isinstance(data, dict):
-                candidates.append(ResearchCandidate.model_validate({**_CANDIDATE_DEFAULTS, **data}))
-        except ValueError:
-            continue
-    return ResearchOutput(sonic_profile=SonicProfile(), candidates=candidates)
-
-
-def _candidate_key(candidate: ResearchCandidate) -> str:
+def candidate_key(candidate: ResearchCandidate) -> str:
+    """The recording key of a candidate, the same for its noted and its merged form."""
     artist, _ = _split_alternate(candidate.artist, candidate.artist_alt)
     title, _ = _split_alternate(candidate.title, candidate.title_alt)
     return recording_key(artist, title, qualifier=candidate.version_qualifier)
+
+
+@dataclass(frozen=True)
+class NotedOutput:
+    """A research's assembled answer and the changes that named no note."""
+
+    output: ResearchOutput
+    unknown_changes: int = 0
+
+
+def noted_output(
+    notes: Sequence[ResearchCandidate], summary: ResearchSummary | None = None
+) -> NotedOutput:
+    """The candidates of a research's notes, corrected by its summary, best first.
+
+    Notes are numbered from 1 in the order they were recorded. Researched candidates come
+    before unresearched ones; within each, the higher score first.
+    """
+    candidates: dict[int, ResearchCandidate] = {
+        number: note.model_copy(deep=True) for number, note in enumerate(notes, 1)
+    }
+    unknown = 0
+    for change in summary.changes if summary else []:
+        candidate = candidates.get(change.note)
+        if candidate is None:
+            unknown += 1
+        elif change.drop:
+            del candidates[change.note]
+        else:
+            if change.similarity_score is not None:
+                candidate.similarity_score = change.similarity_score
+            if change.confidence is not None:
+                candidate.confidence = change.confidence
+    ordered = sorted(
+        candidates.values(),
+        key=lambda candidate: (not candidate.researched, -(candidate.similarity_score or 0)),
+    )
+    profile = summary.sonic_profile if summary else SonicProfile()
+    return NotedOutput(ResearchOutput(sonic_profile=profile, candidates=ordered), unknown)
 
 
 def _absorb(kept: ResearchCandidate, other: ResearchCandidate) -> ResearchCandidate:
@@ -77,7 +85,7 @@ def merge_outputs(
             if rank >= len(queue):
                 continue
             candidate = queue[rank]
-            key = _candidate_key(candidate)
+            key = candidate_key(candidate)
             finders.setdefault(key, set()).add(name)
             merged[key] = (
                 _absorb(merged[key], candidate)

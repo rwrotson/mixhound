@@ -38,7 +38,7 @@ def test_research_instructions_strip_front_matter_and_strategy_section() -> None
 
     assert not single.startswith("---")
     assert "name: music-similarity-research" not in single
-    assert "Interim notes" in single
+    assert "## Candidate notes" in single
     assert "max_per_artist" in single
     assert "## Strategy runs" not in single
     assert "## Strategy runs" in strategy

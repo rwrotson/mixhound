@@ -13,14 +13,14 @@ from pydantic_ai.models.function import AgentInfo, FunctionModel
 from mixhound.agents.history import KEEP_RECENT, MARKER, compact_tool_results
 from mixhound.agents.runner import PydanticResearchAgents
 from mixhound.models.domain import SonicProfile
-from mixhound.models.research import ResearchOutput
+from mixhound.models.research import ResearchSummary
 from mixhound.services.ports import SearchHit
 from mixhound.tools.deps import Toolbox
 from tests.fakes import FakeCatalog, FakeFetch, Reply
 from tests.support.agents import FakeSearch, call, tool_deps
 from tests.unit.agents.test_runner import FakeModels
 
-OUTPUT = ResearchOutput(sonic_profile=SonicProfile(summary="Hushed"), candidates=[])
+OUTPUT = ResearchSummary(sonic_profile=SonicProfile(summary="Hushed"), summary="Done.")
 PAGE = "x" * 1000
 
 

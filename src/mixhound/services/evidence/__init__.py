@@ -4,7 +4,7 @@ from .links import (
     SONIC_EVIDENCE_TARGETS,
     has_sonic_evidence,
 )
-from .merge import merge_outputs, notes_output
+from .merge import NotedOutput, candidate_key, merge_outputs, noted_output
 from .screening import (
     Rejection,
     ResearchEvidenceError,
@@ -24,12 +24,14 @@ __all__ = [
     "MIN_VERIFIED_SCORE",
     "SONIC_EVIDENCE_EXCLUDED_HOSTS",
     "SONIC_EVIDENCE_TARGETS",
+    "NotedOutput",
     "Rejection",
     "ResearchEvidenceError",
+    "candidate_key",
     "candidate_track",
     "has_sonic_evidence",
     "merge_outputs",
-    "notes_output",
+    "noted_output",
     "publish_result",
     "rank_score",
     "research_result",

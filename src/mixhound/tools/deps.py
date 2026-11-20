@@ -2,6 +2,7 @@ import time
 from collections import Counter
 from dataclasses import dataclass, field
 
+from mixhound.models.research import ResearchCandidate
 from mixhound.services.agentic import AgenticWorkspace
 from mixhound.services.ports import PageFetch, TrackCatalog, WebSearch
 from mixhound.services.research import AgentCall
@@ -30,8 +31,8 @@ class ToolDeps:
     call: AgentCall
     toolbox: Toolbox
     started: float = field(default_factory=time.monotonic)
-    # Interim candidates as JSON, in the order the research recorded them.
-    notes: list[str] = field(default_factory=list)
+    # Candidate notes by recording key; their order numbers them from 1.
+    notes: dict[str, ResearchCandidate] = field(default_factory=dict)
     calls: Counter[str] = field(default_factory=Counter)
     # Every executed tool call and the characters its result added to the history, by tool.
     tool_calls: Counter[str] = field(default_factory=Counter)
@@ -63,6 +64,11 @@ class ToolDeps:
             return False
         self.calls[tool] += count
         return True
+
+    def note(self, number: int) -> ResearchCandidate | None:
+        """Return the candidate note with this number, counted from 1."""
+        notes = list(self.notes.values())
+        return notes[number - 1] if 1 <= number <= len(notes) else None
 
     def elapsed(self) -> float:
         """Seconds since the call started."""

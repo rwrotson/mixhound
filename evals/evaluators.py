@@ -291,23 +291,18 @@ def _candidate_key(artist: object, title: object) -> tuple[str, str]:
     return fold(str(artist)), fold(str(title))
 
 
+# One checked note in a `verify_candidates` result: "#3 Artist — Title: confirmed by …".
+_CHECKED_LINE = re.compile(r"^#\d+ (.+?) — (.+): (?:confirmed by|not confirmed by) ", re.MULTILINE)
+
+
 def _checked(calls: list[ToolCall]) -> set[tuple[str, str]]:
-    """Recordings passed to `verify_candidates`."""
-    keys: set[tuple[str, str]] = set()
-    for call in calls:
-        if call.name != "verify_candidates" or not call.arguments:
-            continue
-        try:
-            arguments = json.loads(call.arguments)
-        except json.JSONDecodeError:
-            continue
-        candidates = arguments.get("candidates") if isinstance(arguments, dict) else None
-        keys.update(
-            _candidate_key(item.get("artist"), item.get("title"))
-            for item in candidates or []
-            if isinstance(item, dict)
-        )
-    return keys
+    """Recordings that `verify_candidates` reported on."""
+    return {
+        _candidate_key(artist, title)
+        for call in calls
+        if call.name == "verify_candidates" and call.result
+        for artist, title in _CHECKED_LINE.findall(html.unescape(call.result))
+    }
 
 
 @dataclass

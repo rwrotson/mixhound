@@ -5,7 +5,6 @@ from pydantic_ai import RunContext
 from pydantic_ai.framing import register_tag, wrap
 
 from mixhound.models.domain import SonicProfile
-from mixhound.models.research import ResearchCandidate
 from mixhound.services.agentic import (
     CandidateReport,
     DelegateReport,
@@ -68,7 +67,7 @@ async def lookup_reference(ctx: RunContext[ToolDeps], reference_id: str) -> str:
 
 
 def _candidate_text(number: int, report: CandidateReport) -> str:
-    head = f"{number}. {report.artist} — {report.title}: "
+    head = f"#{number} {report.artist} — {report.title}: "
     if report.confirmed:
         year = f", year {report.year}" if report.year else ""
         parts = [f"confirmed by {', '.join(report.confirmed_by)}{year}"]
@@ -87,31 +86,36 @@ def _candidate_text(number: int, report: CandidateReport) -> str:
     return head + "; ".join(parts) + "."
 
 
-async def verify_candidates(ctx: RunContext[ToolDeps], candidates: list[ResearchCandidate]) -> str:
-    """Check candidates as the server will before publishing: catalogs, source pages, audio.
+async def verify_candidates(ctx: RunContext[ToolDeps], notes: list[int]) -> str:
+    """Check noted candidates as the server will before publishing: catalogs, sources, audio.
 
     Only confirmed recordings can be published as verified results.
 
     Args:
-        candidates: Candidates with the same fields as in the final answer.
+        notes: Numbers of candidate notes, as record_candidate returned them.
     """
     deps = ctx.deps
     workspace = deps.workspace
     if workspace is None:
         return NOT_AGENTIC
+    numbers = list(dict.fromkeys(notes))
+    found = {number: note for number in numbers if (note := deps.note(number)) is not None}
+    lines = [f"#{number} is not a note." for number in numbers if number not in found]
+    if not found:
+        return "\n".join(lines) or "No notes given."
     room = deps.room("verify_candidates")
-    if not candidates:
-        return "No candidates given."
     if room == 0:
         return "verify_candidates limit reached for this run; answer with what you have."
-    batch = candidates[:room]
+    batch = list(found.items())[:room]
     deps.take("verify_candidates", len(batch))
-    reports = await workspace.verify(batch)
-    text = "\n".join(_candidate_text(number, report) for number, report in enumerate(reports, 1))
-    skipped = len(candidates) - len(batch)
+    reports = await workspace.verify([note for _, note in batch])
+    lines += [
+        _candidate_text(number, report) for (number, _), report in zip(batch, reports, strict=True)
+    ]
+    skipped = len(found) - len(batch)
     if skipped:
-        text += f"\n{skipped} candidate(s) not checked: verify_candidates limit reached."
-    return text
+        lines.append(f"{skipped} note(s) not checked: verify_candidates limit reached.")
+    return "\n".join(lines)
 
 
 def _delegate_text(report: DelegateReport) -> str:

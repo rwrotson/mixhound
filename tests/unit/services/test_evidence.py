@@ -12,7 +12,6 @@ from mixhound.models.domain import (
 )
 from mixhound.services.evidence import (
     ResearchEvidenceError,
-    notes_output,
     publish_result,
     trim_to_target,
     validate_research_result,
@@ -220,11 +219,6 @@ def test_trim_keeps_researched_then_best_scored_candidates() -> None:
     assert [(item.artist, item.reason, item.action) for item in rejections] == [
         ("Seen Only", "Below research target", "dropped"),
     ]
-
-
-def test_notes_without_the_flag_count_as_researched() -> None:
-    [line] = notes_output(['{"artist": "A", "title": "B", "similarity_score": 50}']).candidates
-    assert line.researched is True
 
 
 def test_undated_recording_is_a_lead_when_a_year_range_is_set() -> None:

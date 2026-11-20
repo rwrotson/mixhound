@@ -34,22 +34,25 @@ This is research, not recall. The user already knows the obvious answers; the va
 
 ## Unresearched recordings
 
-Set `researched` to true for a candidate you studied as in the method. Before you answer, go back over the recordings you came across but did not study (in search results, track lists, label catalogues, mixes, articles) and return each one that is real and plausibly fits the profile, with `researched` false. Spend no further searches on them. For such a candidate: at least one source with the URL where you saw it and what it showed; `confidence` "low"; `similarity_score` at most 35; one similarity saying why it might fit (a tag, the label, a connection); and a first difference starting "Not researched:" that says what is unknown. They are shown as unresearched leads, never as verified results. List them after the researched candidates.
+Set `researched` to true for a candidate you studied as in the method. Before you answer, go back over the recordings you came across but did not study (in search results, track lists, label catalogues, mixes, articles) and note each one that is real and plausibly fits the profile, with `researched` false. Spend no further searches on them. For such a candidate: at least one source with the URL where you saw it and what it showed; `confidence` "low"; `similarity_score` at most 35; one similarity saying why it might fit (a tag, the label, a connection); and a first difference starting "Not researched:" that says what is unknown. They are shown as unresearched leads, never as verified results.
 
-## Output
+## Candidate notes
 
-Return only JSON that matches the supplied schema.
+Record every candidate you return with the `record_candidate` tool, as soon as you have scored it. The note is the candidate's only record: the server builds the result from your notes, and if the run is cut off by time, budget, or a usage limit, they are all of your work that is kept. Make the call in the same message as your next search; it costs no extra turn. Record a candidate once; recording the same recording again replaces its note, so do that only to correct it. Unresearched candidates get notes too, before you answer. The notes are your list: once a candidate is noted, don't restate or re-score it in your reasoning; the `Clock:` line counts them for you.
+
+Fields of a note:
 
 - `artist` and `title`: exactly as the release credits them, in the original script, without a translation in brackets. Put a transliteration or translation in `artist_alt` and `title_alt`, otherwise null.
 - `sources`: one entry per URL, with the claim it supports and its real target type (track, album, artist, review, other). Include the source that describes the sound, with a claim saying what it describes (type review, track, or album). Never invent a URL.
 - `listening_urls`: track pages you actually came across (Spotify, Bandcamp, YouTube, SoundCloud, or others). Do not spend searches looking for them: the server searches the streaming services and checks playback itself.
 - `discovery_paths`: how you found the candidate (a short strategy name, the concrete connection, and the source URL), kept separate from why it sounds similar. Put sonic reasons only in `similarities` and `differences`.
 - `closest_reference_ids`: only IDs from `references`.
-- Order candidates best first. Return every confirmed recording you found that plausibly fits, low-confidence and unresearched ones included. Never invent a recording.
 
-## Interim notes
+Note every confirmed recording you found that plausibly fits, low-confidence and unresearched ones included. Never invent a recording. The server orders the candidates by score.
 
-If the user message asks for interim notes, record every candidate with the `record_candidate` tool: the notes are how the server sees your progress, and if the run is cut off by time, budget, or a usage limit, they are all of your work that is kept. As soon as you have scored a candidate, record it once (the same fields as a candidate in the schema). Make the call in the same message as your next search; it costs no extra turn. Never record a candidate twice. Unresearched candidates get notes too, when you add them. The notes are your list: once a candidate is noted, don't restate or re-score it in your reasoning; the `Clock:` line counts them for you.
+## Answer
+
+Return only JSON that matches the supplied schema, and list no candidates in it: `sonic_profile`; `summary`, two or three sentences on what you found and where; and `changes`, only for notes that need a correction after you recorded them: a new `similarity_score` or `confidence` for a note's number, or `drop` for a note that turned out not to exist as named or not to fit.
 
 ## Strategy runs
 

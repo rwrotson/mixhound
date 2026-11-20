@@ -14,7 +14,6 @@ from tests.support.agents import call
 from tests.support.factories import candidate
 from tests.unit.agents.test_runner import (
     NOTE,
-    OUTPUT,
     PricedModel,
     agents,
     final,
@@ -32,10 +31,8 @@ async def test_orchestrator_seeds_delegates_and_verifies_through_its_tools() -> 
             ("lookup_reference", {"reference_id": str(LOW.id)}),
             ("delegate_research", {"strategy": "traits", "profile": PROFILE}),
         ),
-        tools(
-            ("verify_candidates", {"candidates": [candidate().model_dump(mode="json")]}),
-            NOTE,
-        ),
+        tools(NOTE),
+        tools(("verify_candidates", {"notes": [1]})),
         final(),
     )
     runner, _ = agents(FunctionModel(script))
@@ -44,14 +41,16 @@ async def test_orchestrator_seeds_delegates_and_verifies_through_its_tools() -> 
 
     answer = await runner.orchestrate(state, call(seconds=600), "Orchestrate.", space)
 
-    assert answer == OUTPUT
+    assert answer.candidates == [candidate(title="Noted")]
     assert "<catalog_facts" in seen[1]
     assert "Strategy traits kept 1 candidates" in seen[1]
-    assert "Anticyclone: not confirmed by the catalogs." in seen[2]
-    assert "Clock: 0:00 of 10:00 used" in seen[2]
+    assert "Noted #1 (1 noted)." in seen[2]
+    assert "#1 Fogh Depot" in seen[3]
+    assert "Noted: not confirmed by the catalogs." in seen[3]
+    assert "Clock: 0:00 of 10:00 used" in seen[3]
     assert space.delegated == {"traits": DELEGATED}
     assert [agent_call.label for agent_call, _ in fake.calls] == ["traits"]
-    assert state.answers["research"] == OUTPUT.model_dump_json()
+    assert state.answers["research"] == answer.model_dump_json()
     assert state.counts["research"] == (0, 1)
 
 

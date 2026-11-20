@@ -16,10 +16,16 @@ from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pydantic_ai.models.test import TestModel
 from pydantic_ai.settings import ModelSettings
 from pydantic_ai.usage import RequestUsage
+from structlog.testing import capture_logs
 
 from mixhound.agents.runner import PydanticResearchAgents
 from mixhound.models.domain import SonicProfile
-from mixhound.models.research import LinkSearchOutput, ResearchOutput
+from mixhound.models.research import (
+    LinkSearchOutput,
+    ResearchOutput,
+    ResearchSummary,
+    ScoreChange,
+)
 from mixhound.services.ports import SearchHit
 from mixhound.services.research import AgentCall, Effort, ResearchError
 from mixhound.tools.deps import Toolbox, ToolDeps
@@ -28,7 +34,8 @@ from tests.support.agents import FakeSearch, call, tool_deps
 from tests.support.factories import candidate
 
 type Script = Callable[[list[ModelMessage], AgentInfo], Awaitable[ModelResponse]]
-OUTPUT = ResearchOutput(sonic_profile=SonicProfile(summary="Hushed"), candidates=[candidate()])
+PROFILE = SonicProfile(summary="Hushed")
+SUMMARY = ResearchSummary(sonic_profile=PROFILE, summary="One noted.")
 
 
 class FakeModels:
@@ -93,7 +100,7 @@ def tools(*calls: tuple[str, dict[str, object]]) -> Callable[[AgentInfo], ModelR
     return lambda _: ModelResponse(parts=[ToolCallPart(name, args) for name, args in calls])
 
 
-def final(answer: ResearchOutput = OUTPUT) -> Callable[[AgentInfo], ModelResponse]:
+def final(answer: ResearchSummary = SUMMARY) -> Callable[[AgentInfo], ModelResponse]:
     return lambda info: ModelResponse(
         parts=[ToolCallPart(info.output_tools[0].name, answer.model_dump(mode="json"))]
     )
@@ -113,17 +120,37 @@ async def test_research_runs_tools_shows_the_clock_and_records_usage() -> None:
 
     answer = await runner.research(state, call(), "Find recordings.")
 
-    assert answer == OUTPUT
+    assert answer == ResearchOutput(sonic_profile=PROFILE, candidates=[candidate(title="Noted")])
     assert "Clock:" not in seen[0]
     assert "Clock: 0:00 of 1:00 used" in seen[1]
     assert "Notes written: 1." in seen[1]
     assert "<search_results" in seen[1]
     assert models.asked == [("test", False, None), ("test", False, None)]
-    assert state.answers["research"] == OUTPUT.model_dump_json()
+    assert state.answers["research"] == answer.model_dump_json()
     usage = state.usage["research"]
     assert (usage.turns, usage.web_searches) == (2, 1)
     assert state.metrics.llm_calls == 1
     assert state.counts["research"] == (1, 1)
+
+
+async def test_summary_changes_correct_the_notes_and_are_logged() -> None:
+    other: tuple[str, dict[str, object]] = (
+        "record_candidate",
+        {"candidate": candidate(title="Other").model_dump(mode="json")},
+    )
+    changes = [ScoreChange(note=1, drop=True), ScoreChange(note=2, similarity_score=95)]
+    answer = SUMMARY.model_copy(update={"changes": [*changes, ScoreChange(note=5)]})
+    script, _ = respond(tools(NOTE), tools(other), final(answer))
+    runner, _ = agents(FunctionModel(script))
+    state = run_state().state
+
+    with capture_logs() as logs:
+        output = await runner.research(state, call(), "Find recordings.")
+
+    assert [(item.title, item.similarity_score) for item in output.candidates] == [("Other", 95)]
+    [event] = [entry for entry in logs if entry["event"] == "research_summary"]
+    assert (event["notes"], event["candidates"], event["changes"]) == (2, 1, 3)
+    assert (event["unknown_changes"], event["summary"]) == (1, "One noted.")
 
 
 async def test_timeout_keeps_the_notes_written_so_far() -> None:
@@ -139,7 +166,7 @@ async def test_timeout_keeps_the_notes_written_so_far() -> None:
         await runner.research(state, call(seconds=0.2), "Find recordings.")
 
     assert caught.value.code == "timeout"
-    assert [json.loads(note)["title"] for note in caught.value.notes] == ["Noted"]
+    assert [note.title for note in caught.value.notes] == ["Noted"]
     assert '"Noted"' in state.answers["research"]
     assert [json.loads(note)["title"] for note in state.notes["research"]] == ["Noted"]
     assert state.usage["research"].turns == 1

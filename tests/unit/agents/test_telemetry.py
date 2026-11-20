@@ -15,14 +15,14 @@ from structlog.testing import capture_logs
 from mixhound.agents.runner import PydanticResearchAgents
 from mixhound.agents.telemetry import history_chars
 from mixhound.models.domain import SonicProfile
-from mixhound.models.research import ResearchOutput
+from mixhound.models.research import ResearchSummary
 from mixhound.services.ports import SearchHit
 from mixhound.tools.deps import Toolbox
 from tests.fakes import FakeCatalog, FakeFetch
 from tests.support.agents import FakeSearch, call, tool_deps
 from tests.unit.agents.test_runner import FakeModels
 
-OUTPUT = ResearchOutput(sonic_profile=SonicProfile(summary="Hushed"), candidates=[])
+OUTPUT = ResearchSummary(sonic_profile=SonicProfile(summary="Hushed"), summary="Done.")
 
 
 def test_history_chars_counts_prompts_results_answers_and_tool_calls() -> None:

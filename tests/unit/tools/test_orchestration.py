@@ -10,6 +10,7 @@ from mixhound.services.agentic import (
     SourceCheck,
 )
 from mixhound.services.audio_features import AudioFeatures
+from mixhound.services.evidence import candidate_key
 from mixhound.services.preparation import ReferenceFacts
 from mixhound.services.research import ResearchError
 from mixhound.tools.deps import Toolbox, ToolDeps
@@ -48,7 +49,7 @@ async def test_tools_need_an_agentic_run() -> None:
     ctx = context(tool_deps())
 
     assert await lookup_reference(ctx, str(LOW.id)) == NOT_AGENTIC
-    assert await verify_candidates(ctx, [candidate()]) == NOT_AGENTIC
+    assert await verify_candidates(ctx, [1]) == NOT_AGENTIC
     profile = SonicProfile()
     assert await delegate_research(ctx, "traits", profile) == NOT_AGENTIC
     assert tool_deps().cap("lookup_reference") == 0
@@ -122,17 +123,21 @@ async def test_verify_candidates_checks_a_batch_within_the_cap() -> None:
         sources=[ResearchSource(url=REVIEW, claim="Hushed", target_type="review")],
     )
     found = candidate(artist="Duster", title="Echo")
+    for note in (claimed, found, candidate()):
+        tool.notes[candidate_key(note)] = note
 
-    text = await verify_candidates(ctx, [found, claimed, candidate()])
+    text = await verify_candidates(ctx, [2, 7, 1, 2, 3])
 
     assert text.splitlines() == [
-        "1. Duster — Echo: confirmed by musicbrainz, year 2015; "
+        "#7 is not a note.",
+        "#2 Duster — Echo: confirmed by musicbrainz, year 2015; "
         "track pages: https://open.spotify.com/track/abc.",
-        f"2. Bedhead — Song: not confirmed by the catalogs; source pages: {REVIEW} names it.",
-        "1 candidate(s) not checked: verify_candidates limit reached.",
+        f"#1 Bedhead — Song: not confirmed by the catalogs; source pages: {REVIEW} names it.",
+        "1 note(s) not checked: verify_candidates limit reached.",
     ]
-    assert await verify_candidates(ctx, []) == "No candidates given."
-    assert await verify_candidates(ctx, [found]) == (
+    assert await verify_candidates(ctx, []) == "No notes given."
+    assert await verify_candidates(ctx, [0]) == "#0 is not a note."
+    assert await verify_candidates(ctx, [3]) == (
         "verify_candidates limit reached for this run; answer with what you have."
     )
 
@@ -149,7 +154,7 @@ def test_candidate_text_reports_audio_and_unmatched_pages() -> None:
     )
 
     assert _candidate_text(3, report) == (
-        "3. A — B: confirmed by itunes; source pages: https://x.example does not name it; "
+        "#3 A — B: confirmed by itunes; source pages: https://x.example does not name it; "
         "audio similarity 0.73 (Measured)."
     )
 

@@ -13,7 +13,7 @@ from mixhound.models.domain import (
     SonicProfile,
     StrategyMetrics,
 )
-from mixhound.models.research import LinkSearchOutput, ResearchOutput
+from mixhound.models.research import LinkSearchOutput, ResearchCandidate, ResearchOutput
 from mixhound.services.budgets import DEPTH_BUDGETS, HELPER_REQUESTS
 from mixhound.services.context import (
     StrategyShare,
@@ -22,7 +22,7 @@ from mixhound.services.context import (
     profile_context,
 )
 from mixhound.services.errors import MixhoundError
-from mixhound.services.evidence import merge_outputs, notes_output
+from mixhound.services.evidence import merge_outputs, noted_output
 from mixhound.services.listening import followup_prompt, missing_links, proposed_links
 from mixhound.services.preparation import Preparation
 from mixhound.services.run_state import RESEARCH_STAGE, RunState
@@ -50,9 +50,10 @@ HELPER_SECONDS = 300
 PROFILE_MAX_USD = 0.5
 MAX_FOLLOWUP_TRACKS = 15
 FOLLOWUP_MAX_USD = 0.75
-# Replaces V1's "Interim notes directory" line: the notes are a tool call here.
+# The notes are the research's only record of its candidates; the answer lists none.
 NOTES_REMINDER = (
-    "\nInterim notes: call record_candidate with each candidate as soon as you have scored it."
+    "\nCandidate notes: record each candidate with record_candidate as soon as you have scored"
+    " it; the final answer lists no candidates."
 )
 
 type Effort = Literal["low", "medium", "high", "xhigh", "max", "ultra"]
@@ -68,7 +69,7 @@ class AgentCall:
     model: str | None = None
     reasoning_effort: Effort | None = None
     max_usd: float | None = None
-    # Interim candidates are recorded through record_candidate and survive a cut-off run.
+    # Candidates are recorded through record_candidate; the notes survive a cut-off run.
     notes: bool = False
     # A helper call: an unset model means the configured helper model.
     helper: bool = False
@@ -80,11 +81,13 @@ class AgentCall:
 class ResearchError(MixhoundError):
     """An agent call failed; `code` names the reason."""
 
-    def __init__(self, code: str, detail: str = "", notes: list[str] | None = None) -> None:
+    def __init__(
+        self, code: str, detail: str = "", notes: list[ResearchCandidate] | None = None
+    ) -> None:
         super().__init__(code)
         self.code = code
         self.detail = detail
-        # Interim candidate notes (JSON) the research wrote before it was stopped.
+        # Candidate notes the research recorded before it was stopped.
         self.notes = notes or []
 
 
@@ -118,7 +121,7 @@ def _partial(state: RunState, error: ResearchError) -> ResearchOutput | None:
     """Candidates from a failed research's notes, whatever stopped it, unless cancelled."""
     if not error.notes or state.cancelled():
         return None
-    partial = notes_output(error.notes)
+    partial = noted_output(error.notes).output
     return partial if partial.candidates else None
 
 
