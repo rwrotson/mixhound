@@ -2,6 +2,7 @@ import pytest
 
 from mixhound.services.ports import FetchError, SearchHit, SearchUnavailableError
 from mixhound.tools.web import fetch_page, search_web
+from tests.fakes import FakeFetch
 from tests.support.agents import REQUESTS, FakeSearch, context, tool_deps
 
 HITS = [
@@ -79,3 +80,26 @@ async def test_fetch_stops_at_its_cap() -> None:
         await fetch_page(context(deps), "https://low.example/words")
 
     assert "limit reached" in await fetch_page(context(deps), "https://low.example/words")
+
+
+async def test_refetching_a_page_reads_the_run_cache_but_counts_against_the_cap() -> None:
+    deps = tool_deps(pages={"low.example/words": b"<title>Words</title>"})
+    fetch = deps.toolbox.fetch
+    assert isinstance(fetch, FakeFetch)
+
+    first = await fetch_page(context(deps), "https://low.example/words")
+    again = await fetch_page(context(deps), "https://low.example/words")
+
+    assert again == first
+    assert len(fetch.requests) == 1
+    assert deps.searches == 2
+
+
+async def test_failed_fetch_is_not_cached() -> None:
+    deps = tool_deps(pages={"low.example/gone": FetchError("unreachable")})
+
+    await fetch_page(context(deps), "https://low.example/gone")
+    await fetch_page(context(deps), "https://low.example/gone")
+
+    assert deps.state.pages == {}
+    assert deps.failed_fetches == 2

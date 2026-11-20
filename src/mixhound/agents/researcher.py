@@ -1,6 +1,7 @@
 from pydantic_ai import Agent
 
 from mixhound.agents.clock import clock
+from mixhound.agents.history import history
 from mixhound.agents.telemetry import telemetry
 from mixhound.models.research import ResearchOutput
 from mixhound.tools.catalog import describe_recording
@@ -15,6 +16,6 @@ def build_researcher() -> Agent[ToolDeps, ResearchOutput]:
         output_type=ResearchOutput,
         deps_type=ToolDeps,
         tools=[search_web, fetch_page, describe_recording, record_candidate],
-        capabilities=[clock(), telemetry()],
+        capabilities=[history(), clock(), telemetry()],
         name="researcher",
     )

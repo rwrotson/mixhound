@@ -58,10 +58,14 @@ async def fetch_page(ctx: RunContext[ToolDeps], url: str) -> str:
     if not deps.take("fetch_page"):
         return _limit_reached("fetch_page")
     deps.report()
-    try:
-        final_url, body = await deps.toolbox.fetch.page(url, truncate=True)
-    except FetchError as error:
-        deps.failed_fetches += 1
-        status = f" (HTTP {error.status})" if error.status else ""
-        return f"Could not open {url}: {error.code}{status}."
-    return wrap(WEB_PAGE, page_text(body), url=final_url)
+    cached = deps.state.pages.get(url)
+    if cached is None:
+        try:
+            final_url, body = await deps.toolbox.fetch.page(url, truncate=True)
+        except FetchError as error:
+            deps.failed_fetches += 1
+            status = f" (HTTP {error.status})" if error.status else ""
+            return f"Could not open {url}: {error.code}{status}."
+        cached = deps.state.pages[url] = (final_url, page_text(body))
+    final_url, text = cached
+    return wrap(WEB_PAGE, text, url=final_url)

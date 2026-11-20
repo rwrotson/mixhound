@@ -1,6 +1,7 @@
 from pydantic_ai import Agent
 
 from mixhound.agents.clock import clock
+from mixhound.agents.history import history
 from mixhound.agents.telemetry import telemetry
 from mixhound.models.research import LinkSearchOutput
 from mixhound.tools.deps import ToolDeps
@@ -13,6 +14,6 @@ def build_link_finder() -> Agent[ToolDeps, LinkSearchOutput]:
         output_type=LinkSearchOutput,
         deps_type=ToolDeps,
         tools=[search_web, fetch_page],
-        capabilities=[clock(), telemetry()],
+        capabilities=[history(), clock(), telemetry()],
         name="link_finder",
     )

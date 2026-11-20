@@ -95,6 +95,8 @@ class RunState:
     catalog_down: bool = False
     # Catalog answers by recording key, so a recording checked twice costs one request.
     catalog_answers: dict[str, CatalogRecording | None] = field(default_factory=dict)
+    # Pages the agents opened: requested URL to final URL and page text; failures are not kept.
+    pages: dict[str, tuple[str, str]] = field(default_factory=dict)
     stage: str = "prepare"
     # What the run reports when it fails: the failure code or detail of the stage.
     detail: str = ""
