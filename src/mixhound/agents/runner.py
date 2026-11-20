@@ -59,6 +59,8 @@ def _usage(usage: RunUsage, deps: ToolDeps) -> LlmUsage:
         web_searches=deps.searches,
         turns=usage.requests,
         failed_fetches=deps.failed_fetches,
+        tool_calls=dict(deps.tool_calls),
+        tool_chars=dict(deps.tool_chars),
     )
 
 

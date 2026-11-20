@@ -33,6 +33,9 @@ class ToolDeps:
     # Interim candidates as JSON, in the order the research recorded them.
     notes: list[str] = field(default_factory=list)
     calls: Counter[str] = field(default_factory=Counter)
+    # Every executed tool call and the characters its result added to the history, by tool.
+    tool_calls: Counter[str] = field(default_factory=Counter)
+    tool_chars: Counter[str] = field(default_factory=Counter)
     failed_fetches: int = 0
     # The orchestrator's seeding, verification and delegation; None for the other agents.
     workspace: AgenticWorkspace | None = None

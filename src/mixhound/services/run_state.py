@@ -76,6 +76,8 @@ class LlmUsage:
     web_searches: int = 0
     turns: int = 0
     failed_fetches: int = 0
+    tool_calls: dict[str, int] = field(default_factory=dict)
+    tool_chars: dict[str, int] = field(default_factory=dict)
 
 
 @dataclass
@@ -170,3 +172,7 @@ class RunState:
             metrics.research_searches += usage.web_searches
         metrics.turns += usage.turns
         metrics.failed_fetches += usage.failed_fetches
+        for tool, count in usage.tool_calls.items():
+            metrics.tool_calls[tool] = metrics.tool_calls.get(tool, 0) + count
+        for tool, chars in usage.tool_chars.items():
+            metrics.tool_chars[tool] = metrics.tool_chars.get(tool, 0) + chars

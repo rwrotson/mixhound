@@ -230,6 +230,9 @@ class RunMetrics(Record):
     cache_hits: int = 0
     # Page fetches by the research that failed (403, 404, blocked or too large).
     failed_fetches: int = 0
+    # Executed tool calls and the characters their results added to the history, by tool.
+    tool_calls: dict[str, int] = Field(default_factory=dict)
+    tool_chars: dict[str, int] = Field(default_factory=dict)
     # Parallel strategies only: per-strategy figures and candidates found by two or more.
     strategies: dict[str, StrategyMetrics] = Field(default_factory=dict)
     overlap: int = 0

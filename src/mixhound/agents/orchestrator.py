@@ -1,6 +1,7 @@
 from pydantic_ai import Agent
 
 from mixhound.agents.clock import clock
+from mixhound.agents.telemetry import telemetry
 from mixhound.models.research import ResearchOutput
 from mixhound.tools.catalog import describe_recording
 from mixhound.tools.deps import ToolDeps
@@ -23,6 +24,6 @@ def build_orchestrator() -> Agent[ToolDeps, ResearchOutput]:
             delegate_research,
             record_candidate,
         ],
-        capabilities=[clock()],
+        capabilities=[clock(), telemetry()],
         name="orchestrator",
     )

@@ -180,6 +180,8 @@ class RunMetricsOut(ApiOut):
     sonic_evidence: int
     cache_hits: int
     failed_fetches: int
+    tool_calls: dict[str, int]
+    tool_chars: dict[str, int]
     strategies: dict[str, StrategyMetrics]
     overlap: int
 
