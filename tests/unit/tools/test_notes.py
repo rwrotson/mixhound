@@ -1,3 +1,16 @@
+from uuid import uuid4
+
+import pytest
+
+from mixhound.models.domain import (
+    DiscoveryReference,
+    DiscoveryRun,
+    DiscoveryRunInput,
+    DiscoverySettings,
+)
+from mixhound.services.exclusions import Exclusions
+from mixhound.services.identity import recording_key
+from mixhound.services.run_state import RunState
 from mixhound.tools.notes import record_candidate
 from tests.support.agents import call, context, tool_deps
 from tests.support.factories import candidate
@@ -30,3 +43,64 @@ def test_recording_a_candidate_again_replaces_its_note_within_the_cap() -> None:
     assert deps.note(1) is deps.notes[next(iter(deps.notes))]
     assert deps.note(0) is None
     assert deps.note(3) is None
+
+
+REFERENCE = DiscoveryReference(kind="manual", artist="Duster", title="Inside Out")
+
+
+@pytest.mark.parametrize(
+    ("settings", "exclusions", "artist", "title", "reason"),
+    [
+        (
+            DiscoverySettings(excluded_artists=["Fogh Depot"]),
+            Exclusions(),
+            "Fogh Depot",
+            "A",
+            "Excluded artist",
+        ),
+        (
+            DiscoverySettings(year_from=2020),
+            Exclusions(),
+            "Fogh Depot",
+            "A",
+            "Outside requested year range",
+        ),
+        (DiscoverySettings(), Exclusions(), "Duster", "Inside Out", "Reference recording"),
+        (
+            DiscoverySettings(exclude_reference_artists=True),
+            Exclusions(),
+            "Duster",
+            "Other",
+            "Reference artist",
+        ),
+        (
+            DiscoverySettings(),
+            Exclusions(prior_keys=frozenset({recording_key("Fogh Depot", "A")})),
+            "Fogh Depot",
+            "A",
+            "Previously proposed recording",
+        ),
+        (
+            DiscoverySettings(exclude_previously_proposed_artists=True),
+            Exclusions(prior_artists=frozenset({"fogh depot"})),
+            "Fogh Depot",
+            "B",
+            "Previously proposed artist",
+        ),
+    ],
+)
+def test_excluded_candidates_are_refused_without_spending_the_cap(
+    settings: DiscoverySettings, exclusions: Exclusions, artist: str, title: str, reason: str
+) -> None:
+    run_input = DiscoveryRunInput(references=[REFERENCE], settings=settings)
+    state = RunState(DiscoveryRun(session_id=uuid4(), input=run_input), exclusions=exclusions)
+    deps = tool_deps(agent_call=call(candidates=1), state=state)
+
+    reply = record_candidate(context(deps), candidate(artist=artist, title=title))
+
+    assert reply == f"Not noted: {reason}; the server never shows it. Look elsewhere."
+    assert deps.notes == {}
+    assert deps.room("record_candidate") == 1
+    assert [(item.title, item.reason) for item in deps.state.rejections] == [(title, reason)]
+    clean = candidate(artist="Bedhead", title="New", year=None)
+    assert record_candidate(context(deps), clean) == "Noted #1 (1 noted)."

@@ -54,8 +54,9 @@ def tool_deps(
     pages: dict[str, Reply] | None = None,
     catalog: FakeCatalog | None = None,
     agent_call: AgentCall | None = None,
+    state: RunState | None = None,
 ) -> ToolDeps:
-    state = RunState(DiscoveryRun(session_id=uuid4(), input=DiscoveryRunInput()))
+    state = state or RunState(DiscoveryRun(session_id=uuid4(), input=DiscoveryRunInput()))
     toolbox = Toolbox(FakeFetch(pages or {}), catalog or FakeCatalog(), search)
     return ToolDeps(state, agent_call or call(), toolbox)
 

@@ -82,7 +82,7 @@ class ResearchPipeline:
             await self._agentic(state, history)
             return
         with state.enter("prepare"):
-            exclusions = exclusions_from_history(history)
+            exclusions = state.exclusions = exclusions_from_history(history)
             preparation = await self._prepare(state, exclusions)
         output: ResearchOutput
         if run.input.settings.parallel_strategies:
@@ -98,10 +98,11 @@ class ResearchPipeline:
         """Let the orchestrator seed, research and check, then verify and publish as usual."""
         run = state.run
         with state.enter("prepare"):
+            state.exclusions = exclusions_from_history(history)
             workspace = AgenticWorkspace(
                 state,
                 history,
-                exclusions_from_history(history),
+                state.exclusions,
                 RunServices(self.seeder, self.verifier, self.audio_matcher, self.steps),
             )
         with state.enter("context"):

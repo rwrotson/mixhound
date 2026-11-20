@@ -253,6 +253,7 @@ async def test_history_excludes_earlier_recordings() -> None:
 
     assert state.run.results == []
     assert any("Words" in item.title for item in state.rejections)
+    assert state.exclusions.prior_artists == frozenset({"low"})
 
 
 async def test_agentic_run_merges_delegated_answers_and_verifies_once() -> None:

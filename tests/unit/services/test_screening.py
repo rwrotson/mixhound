@@ -12,6 +12,7 @@ from mixhound.models.domain import (
 )
 from mixhound.services.evidence import (
     ResearchEvidenceError,
+    exclusion_reason,
     screen_research_result,
     validate_research_result,
 )
@@ -171,3 +172,10 @@ def test_strict_validation_rejects_too_many_verified_results() -> None:
             DiscoveryResearchResult(results=[verified("A"), verified("B")]),
             DiscoveryRunInput(settings=DiscoverySettings(desired_count=1)),
         )
+
+
+def test_exclusion_reason_matches_the_screening() -> None:
+    settings = DiscoverySettings(excluded_artists=["Duster"])
+
+    assert exclusion_reason(track(), DiscoveryRunInput()) is None
+    assert exclusion_reason(track(), DiscoveryRunInput(settings=settings)) == "Excluded artist"

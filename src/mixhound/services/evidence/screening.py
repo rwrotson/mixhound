@@ -139,10 +139,18 @@ def _exclusion(track: DiscoveryTrack, screen: _Screen, seen: set[str]) -> str | 
         cover_gap: str | None = "Cover lacks original-work attribution"
     else:
         cover_gap = None
-    return (
-        _settings_exclusion(track, artist, screen.run_input.settings)
-        or _repeat_exclusion(artist, {key, meta}, screen)
-        or cover_gap
+    return exclusion_reason(track, screen.run_input, screen.exclusions) or cover_gap
+
+
+def exclusion_reason(
+    track: DiscoveryTrack,
+    run_input: DiscoveryRunInput,
+    exclusions: Exclusions = NO_EXCLUSIONS,
+) -> str | None:
+    """Return why the run settings or the session history exclude a recording."""
+    artist = normalize(track.artist)
+    return _settings_exclusion(track, artist, run_input.settings) or _repeat_exclusion(
+        artist, {_key(track), metadata_key(track)}, run_input, exclusions
     )
 
 
@@ -163,22 +171,24 @@ def _settings_exclusion(
     return None
 
 
-def _repeat_exclusion(artist: str, keys: set[str], screen: _Screen) -> str | None:
+def _repeat_exclusion(
+    artist: str, keys: set[str], run_input: DiscoveryRunInput, exclusions: Exclusions
+) -> str | None:
     """Return why a recording repeats a reference or an earlier proposal."""
-    settings = screen.run_input.settings
-    references = screen.run_input.references
+    settings = run_input.settings
+    references = run_input.references
     reference_keys = {
         recording_key(ref.artist, ref.title, qualifier=ref.version_qualifier) for ref in references
     }
     if keys & reference_keys:
         return "Reference recording"
-    if keys & screen.exclusions.prior_keys:
+    if keys & exclusions.prior_keys:
         return "Previously proposed recording"
     if settings.exclude_reference_artists and artist in {
         normalize(ref.artist) for ref in references
     }:
         return "Reference artist"
-    if settings.exclude_previously_proposed_artists and artist in screen.exclusions.prior_artists:
+    if settings.exclude_previously_proposed_artists and artist in exclusions.prior_artists:
         return "Previously proposed artist"
     return None
 

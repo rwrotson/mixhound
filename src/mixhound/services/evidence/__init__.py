@@ -8,6 +8,7 @@ from .merge import NotedOutput, candidate_key, merge_outputs, noted_output
 from .screening import (
     Rejection,
     ResearchEvidenceError,
+    exclusion_reason,
     screen_research_result,
     trim_to_target,
     validate_research_result,
@@ -29,6 +30,7 @@ __all__ = [
     "ResearchEvidenceError",
     "candidate_key",
     "candidate_track",
+    "exclusion_reason",
     "has_sonic_evidence",
     "merge_outputs",
     "noted_output",

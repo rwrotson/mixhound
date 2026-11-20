@@ -9,6 +9,7 @@ from mixhound.models.domain import DiscoveryRun, DiscoveryTrack, RunMetrics
 from mixhound.models.state import RunProgress
 from mixhound.services.errors import MixhoundError
 from mixhound.services.evidence import Rejection
+from mixhound.services.exclusions import NO_EXCLUSIONS, Exclusions
 from mixhound.services.ports import CatalogRecording
 
 CONCURRENCY = 4
@@ -93,6 +94,8 @@ class RunState:
     # Catalog answers per result, read again by the audio match and the agents.
     recordings: dict[UUID, CatalogRecording] = field(default_factory=dict)
     catalog_down: bool = False
+    # Earlier proposals of the session, which the tools refuse as candidates.
+    exclusions: Exclusions = NO_EXCLUSIONS
     # Catalog answers by recording key, so a recording checked twice costs one request.
     catalog_answers: dict[str, CatalogRecording | None] = field(default_factory=dict)
     # Pages the agents opened: requested URL to final URL and page text; failures are not kept.

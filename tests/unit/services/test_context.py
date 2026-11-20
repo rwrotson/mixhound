@@ -111,14 +111,15 @@ def test_strategy_prompt_carries_profile_and_strategy() -> None:
     assert data["budget"]["target"] == 5  # type: ignore[index]
 
 
-def test_history_becomes_exclusions_and_previous_keys() -> None:
+def test_history_becomes_exclusions_and_a_count() -> None:
     old = DiscoveryTrack(artist="Duster", title="Inside Out")
     run = DiscoveryRun(session_id=uuid4(), input=DiscoveryRunInput())
-    history = RunHistory(runs=[], tracks=[old])
+    history = RunHistory(runs=[], tracks=[old, old.model_copy()])
 
     prompt, exclusions = build_context(run, history)
 
-    assert payload(prompt)["previous_recording_keys"] == [metadata_key(old)]
+    assert payload(prompt)["previous_recordings"] == 1
+    assert metadata_key(old) not in prompt
     assert exclusions == exclusions_from_history(history)
     assert exclusions.prior_artists == frozenset({"duster"})
 
@@ -146,9 +147,21 @@ def test_excluded_artists_are_settled_up_front() -> None:
         input=DiscoveryRunInput(settings=settings, references=[reference]),
     )
 
-    names = excluded_artists(run, [DiscoveryTrack(artist="Duster", title="X")])
+    history = [DiscoveryTrack(artist=name, title="X") for name in ("Duster", "Bedhead")]
 
-    assert names == ["Low", "Codeine", "Duster"]
+    names = excluded_artists(run, history)
+
+    assert names == ["Low", "Codeine", "Bedhead", "Duster"]
+
+
+def test_prompt_names_only_the_first_excluded_artists() -> None:
+    settings = DiscoverySettings(excluded_artists=[f"Artist {index}" for index in range(30)])
+    run = DiscoveryRun(session_id=uuid4(), input=DiscoveryRunInput(settings=settings))
+
+    sent = payload(build_context(run, NO_HISTORY)[0])["settings"]
+
+    assert sent["excluded_artists"] == [f"Artist {index}" for index in range(20)]  # type: ignore[index]
+    assert sent["excluded_artist_count"] == 30  # type: ignore[index]
 
 
 def test_feedback_is_bounded_and_ranked() -> None:

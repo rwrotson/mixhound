@@ -11,8 +11,8 @@ from mixhound.services.identity import canonical_name, normalize
 from mixhound.services.preparation import Preparation
 
 MAX_FEEDBACK_ITEMS = 40
-MAX_PROMPT_HISTORY_KEYS = 300
-MAX_EXCLUDED_ARTISTS = 300
+# The prompt names only the first excluded artists; record_candidate refuses the rest.
+MAX_PROMPT_EXCLUDED_ARTISTS = 20
 PRIORITY_SCALE = "priority 1 (minor) to 5 (decisive); it is weight, never a rating"
 # Researched candidates asked for per published result, so the server has a choice; the
 # server trims the research answer to this many before its own checks.
@@ -25,20 +25,20 @@ def research_target(desired_count: int, max_candidates: int, shares: int = 1) ->
 
 
 def excluded_artists(run: DiscoveryRun, history: list[DiscoveryTrack]) -> list[str]:
-    """Every artist name the server will drop, settled up front so the research needn't weigh it.
+    """Every artist name the server will drop: explicit ones, references, then newest history.
 
-    Exact names only, as the server checks them (`discovery_evidence._exclusion`).
+    Exact names only, as the server checks them (`screening.exclusion_reason`).
     """
     settings = run.input.settings
     names = list(settings.excluded_artists)
     if settings.exclude_reference_artists:
         names += [reference.artist for reference in run.input.references]
     if settings.exclude_previously_proposed_artists:
-        names += [track.artist for track in history]
+        names += [track.artist for track in reversed(history)]
     unique: dict[str, str] = {}
     for name in names:
         unique.setdefault(normalize(canonical_name(name)), _clip(name, 120))
-    return [name for key, name in unique.items() if key][:MAX_EXCLUDED_ARTISTS]
+    return [name for key, name in unique.items() if key]
 
 
 def _clip(value: str | None, limit: int = 500) -> str:
@@ -162,11 +162,8 @@ def build_context(
     A parallel strategy run passes its `share`; without it the prompt is the single-pass one.
     """
     tracks = history.tracks
-    ordered_keys = list(dict.fromkeys(metadata_key(track) for track in tracks))
-    exclusions = Exclusions(
-        prior_keys=frozenset(ordered_keys),
-        prior_artists=frozenset(normalize(canonical_name(track.artist)) for track in tracks),
-    )
+    exclusions = exclusions_from_history(history)
+    excluded = excluded_artists(run, tracks)
     settings = run.input.settings
     budget = share.budget if share else DEPTH_BUDGETS[settings.depth]
     target = research_target(
@@ -185,7 +182,8 @@ def build_context(
             "max_per_artist": settings.max_per_artist,
             "year_from": settings.year_from,
             "year_to": settings.year_to,
-            "excluded_artists": excluded_artists(run, tracks),
+            "excluded_artists": excluded[:MAX_PROMPT_EXCLUDED_ARTISTS],
+            "excluded_artist_count": len(excluded),
         },
         "budget": {"target": target, "candidates": budget.candidates, "minutes": settings.minutes},
         "feedback": _bounded_feedback(run.input.feedback),
@@ -193,7 +191,7 @@ def build_context(
         if profile
         else None,
         "candidate_pool": pool,
-        "previous_recording_keys": ordered_keys[-MAX_PROMPT_HISTORY_KEYS:],
+        "previous_recordings": len(exclusions.prior_keys),
     }
     if share is not None:
         del payload["previous_profile"]
