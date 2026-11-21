@@ -101,6 +101,40 @@ def followup_prompt(tracks: list[DiscoveryTrack]) -> str:
     return "Find track pages for these recordings.\n" + json.dumps(identities, ensure_ascii=False)
 
 
+# Streaming pages song.link starts from; it answers with the record's page on every platform.
+SEED_DOMAINS = ("open.spotify.com", "music.apple.com", "deezer.com", "youtube.com", "youtu.be")
+
+
+def _seed(url: str) -> bool:
+    parts = urlsplit(url)
+    host = (parts.hostname or "").lower()
+    return parts.scheme == "https" and any(host_matches(host, domain) for domain in SEED_DOMAINS)
+
+
+def seed_url(track: DiscoveryTrack) -> str | None:
+    """A track page of the result on a streaming service song.link can start from."""
+    links = (
+        link.url
+        for link in track.listening_links
+        if link.target_type == "track" and link.reachable is not False
+    )
+    sources = (
+        source.url
+        for source in track.sources
+        if source.target_type == "track"
+        and source.reachable is not False
+        and source.matches_recording is not False
+    )
+    return next((url for url in (*links, *sources) if _seed(url)), None)
+
+
+def wanted(track: DiscoveryTrack) -> WantedRecording:
+    """The recording a result names, for identity matching."""
+    return WantedRecording(
+        track.artist, track.title, track.version_qualifier, (track.artist_alt, track.title_alt)
+    )
+
+
 def service_name(url: str) -> str | None:
     """The playable service a URL belongs to, if any."""
     host = (urlsplit(url).hostname or "").lower()
@@ -126,20 +160,7 @@ def proposed_links(
         if service is None or not supported_link(item.url, service, "track"):
             continue
         target = next(
-            (
-                track
-                for track in tracks
-                if identity_matches(
-                    item.artist,
-                    item.title,
-                    WantedRecording(
-                        track.artist,
-                        track.title,
-                        track.version_qualifier,
-                        (track.artist_alt, track.title_alt),
-                    ),
-                )
-            ),
+            (track for track in tracks if identity_matches(item.artist, item.title, wanted(track))),
             None,
         )
         if target is None or any(link.url == item.url for link in target.listening_links):

@@ -324,6 +324,17 @@ class ResearchSteps:
         ]
         if not missing:
             return
+        remaining = await self.verifier.resolve_links(state, missing)
+        state.check()
+        log.info(
+            "discovery_links_resolved run=%s resolved=%d remaining=%d",
+            state.run.id,
+            len(missing) - len(remaining),
+            len(remaining),
+        )
+        missing = remaining
+        if not missing:
+            return
         settings = state.run.input.settings
         call = AgentCall(
             "listening",

@@ -36,6 +36,7 @@ from pydantic import SecretStr
 from mixhound.config import DeadwaxSettings
 from mixhound.infrastructure.catalogs.deadwax import (
     CANDIDATE_FACETS,
+    LINK_FACETS,
     DeadwaxCatalog,
     lookup_config,
     open_catalog,
@@ -435,6 +436,17 @@ async def test_candidate_asks_for_links_and_descriptive_facets() -> None:
     assert request.query.ids == {}
     assert request.relations is not None
     assert all(limit.kind is not RelationKind.SIMILAR for limit in request.relations)
+
+
+async def test_links_start_from_the_page_url() -> None:
+    adapter, client = catalog(dossier())
+
+    found = await adapter.links("https://open.spotify.com/track/abc")
+
+    assert found is not None
+    request = client.requests[0]
+    assert request.facets == LINK_FACETS
+    assert request.query.url == "https://open.spotify.com/track/abc"
 
 
 async def test_an_unknown_recording_is_none() -> None:

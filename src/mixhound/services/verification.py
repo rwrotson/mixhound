@@ -10,9 +10,15 @@ from mixhound.models.domain import (
 )
 from mixhound.services.cache import DAY, CacheSpace, remember
 from mixhound.services.evidence.verdicts import MIN_VERIFIED_SCORE
-from mixhound.services.identity import recording_key
+from mixhound.services.identity import identity_matches, recording_key
 from mixhound.services.links import choose_preferred
-from mixhound.services.listening import service_name, supported_link
+from mixhound.services.listening import (
+    missing_links,
+    seed_url,
+    service_name,
+    supported_link,
+    wanted,
+)
 from mixhound.services.pages import GONE_STATUSES, PageInspector
 from mixhound.services.ports import (
     Cache,
@@ -155,6 +161,37 @@ class ResultVerifier:
                 _add_catalog_recording(state, track, found)
 
         await bounded(result.results + result.unverified_leads, confirm)
+
+    async def resolve_links(
+        self, state: RunState, tracks: list[DiscoveryTrack]
+    ) -> list[DiscoveryTrack]:
+        """Add service links found from each result's streaming page; return those still short."""
+
+        async def resolve(track: DiscoveryTrack) -> None:
+            state.check()
+            seed = seed_url(track)
+            known = state.recordings.get(track.id)
+            if seed is None or (known and any(link.url == seed for link in known.links)):
+                return  # The catalog lookup already started from this page.
+            key = f"url:{seed}"
+            if key in state.catalog_answers:
+                found = state.catalog_answers[key]
+            elif state.catalog_down:
+                return
+            else:
+                try:
+                    found = await self.catalog.links(seed)
+                except CatalogUnavailableError as error:
+                    log.warning("catalog_unavailable error=%s", error)
+                    state.catalog_down = True
+                    return
+                state.catalog_answers[key] = found
+            if found is not None and identity_matches(found.artist, found.title, wanted(track)):
+                _add_catalog_links(state, track, found)
+
+        await bounded(tracks, resolve)
+        still = {track.id for track in missing_links(DiscoveryResearchResult(results=tracks))}
+        return [track for track in tracks if track.id in still]
 
     # Independent page checks ----------------------------------------------------------
 

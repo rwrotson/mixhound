@@ -1,6 +1,13 @@
-from mixhound.models.domain import DiscoveryListeningLink, DiscoveryResearchResult, DiscoveryTrack
+import pytest
+
+from mixhound.models.domain import (
+    DiscoveryListeningLink,
+    DiscoveryResearchResult,
+    DiscoverySource,
+    DiscoveryTrack,
+)
 from mixhound.models.research import FoundLink, LinkSearchOutput
-from mixhound.services.listening import followup_prompt, missing_links, proposed_links
+from mixhound.services.listening import followup_prompt, missing_links, proposed_links, seed_url
 
 SPOTIFY = "https://open.spotify.com/track/3q7D4kfMcju2alVibiUAcz"
 
@@ -79,3 +86,63 @@ def test_unverified_leads_also_get_a_listening_followup() -> None:
     lead.verification = "unverified"
     original = DiscoveryResearchResult(unverified_leads=[lead])
     assert missing_links(original) == [lead]
+
+
+def listening(
+    url: str, target: str = "track", reachable: bool | None = None
+) -> DiscoveryListeningLink:
+    return DiscoveryListeningLink.model_validate(
+        {"url": url, "service": "any", "target_type": target, "reachable": reachable}
+    )
+
+
+def test_seed_url_prefers_listening_links_over_sources() -> None:
+    candidate = track()
+    candidate.sources = [
+        DiscoverySource(
+            url="https://music.apple.com/us/song/in-the-morning/1",
+            source_type="apple",
+            claim="track page",
+            target_type="track",
+        )
+    ]
+    candidate.listening_links = [listening(SPOTIFY)]
+    assert seed_url(candidate) == SPOTIFY
+
+
+@pytest.mark.parametrize(
+    "link",
+    [
+        listening(SPOTIFY, reachable=False),
+        listening("https://open.spotify.com/album/1", target="album"),
+        listening("https://thecoral.bandcamp.com/track/in-the-morning"),
+        listening("http://open.spotify.com/track/1"),
+    ],
+)
+def test_seed_url_skips_dead_album_and_unsupported_pages(link: DiscoveryListeningLink) -> None:
+    candidate = track()
+    candidate.listening_links = [link]
+    assert seed_url(candidate) is None
+
+
+@pytest.mark.parametrize(
+    ("target", "matches", "seed"),
+    [("track", None, True), ("track", False, False), ("album", True, False)],
+)
+def test_seed_url_uses_track_sources_that_may_match(
+    target: str, matches: bool | None, seed: bool
+) -> None:
+    url = "https://www.deezer.com/track/1"
+    candidate = track()
+    candidate.sources = [
+        DiscoverySource.model_validate(
+            {
+                "url": url,
+                "source_type": "deezer",
+                "claim": "page",
+                "target_type": target,
+                "matches_recording": matches,
+            }
+        )
+    ]
+    assert seed_url(candidate) == (url if seed else None)

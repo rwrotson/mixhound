@@ -116,7 +116,11 @@ class LlmSettings(BaseModel):
         description="Default model: claude-code:<m>, openai-codex:<m> or a pydantic-ai name",
     )
     helper_model: str | None = Field(
-        default=None, description="Default model of helper calls; unset uses the default model"
+        default=None,
+        description=(
+            "Model of helper calls (sonic profile, listening links, page condensing);"
+            " unset uses the default model"
+        ),
     )
     fallback_model: str | None = Field(
         default=None, description="Model tried when the chosen one fails, e.g. openrouter:<model>"

@@ -114,6 +114,10 @@ class TrackCatalog(Protocol):
         """Return identity, links, previews and descriptive facts of a candidate."""
         ...
 
+    async def links(self, url: str) -> CatalogRecording | None:
+        """Return identity and service links of the recording behind one of its pages."""
+        ...
+
 
 class FetchError(MixhoundError):
     """A public page fetch failed; `code` names the reason."""

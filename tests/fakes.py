@@ -70,9 +70,12 @@ class FakeCatalog:
         recordings: dict[tuple[str, str], CatalogRecording] | None = None,
         *,
         down: bool = False,
+        by_url: dict[str, CatalogRecording] | None = None,
     ) -> None:
         self.recordings = recordings or {}
         self.down = down
+        self.by_url = by_url or {}
+        self.urls: list[str] = []
         self.calls: list[tuple[str, str, str, str | None, str | None]] = []
 
     async def _answer(
@@ -92,6 +95,12 @@ class FakeCatalog:
         self, artist: str, title: str, *, version: str | None = None, isrc: str | None = None
     ) -> CatalogRecording | None:
         return await self._answer("candidate", artist, title, version, isrc)
+
+    async def links(self, url: str) -> CatalogRecording | None:
+        self.urls.append(url)
+        if self.down:
+            raise CatalogUnavailableError("down")
+        return self.by_url.get(url)
 
 
 type Reply = bytes | dict[str, object] | list[object] | Exception

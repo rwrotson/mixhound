@@ -19,6 +19,7 @@ from mixhound.models.domain import (
 from mixhound.models.research import FoundLink, LinkSearchOutput, ResearchCandidate, ResearchOutput
 from mixhound.services.budgets import DEPTH_BUDGETS
 from mixhound.services.pages import PageInspector
+from mixhound.services.ports import CatalogLink, CatalogRecording
 from mixhound.services.research import (
     FOLLOWUP_MAX_USD,
     HELPER_SECONDS,
@@ -48,10 +49,14 @@ def run_state(*, cancelled: bool = False, **settings: object) -> RunState:
 
 
 def steps(
-    outcomes: dict[str, Outcome], pages: dict[str, Reply] | None = None
+    outcomes: dict[str, Outcome],
+    pages: dict[str, Reply] | None = None,
+    catalog: FakeCatalog | None = None,
 ) -> tuple[ResearchSteps, FakeAgents]:
     agents = FakeAgents(outcomes)
-    verifier = ResultVerifier(FakeCatalog(), PageInspector(FakeFetch(pages or {})), MemoryCache())
+    verifier = ResultVerifier(
+        catalog or FakeCatalog(), PageInspector(FakeFetch(pages or {})), MemoryCache()
+    )
     return ResearchSteps(agents, verifier, SKILLS), agents
 
 
@@ -306,6 +311,56 @@ async def test_followup_skips_results_with_enough_links_or_no_chance() -> None:
     )
 
     assert agents.calls == []
+
+
+async def test_followup_asks_only_for_results_the_streaming_pages_did_not_cover() -> None:
+    state = run_state()
+    seeded, bare = likely("Words"), likely("Shame")
+    spotify = "https://open.spotify.com/track/words"
+    seeded.listening_links = [
+        DiscoveryListeningLink(service="Spotify", url=spotify, target_type="track")
+    ]
+    state.confirmed.update({seeded.id, bare.id})
+    catalog = FakeCatalog(
+        by_url={
+            spotify: CatalogRecording(
+                artist="Low",
+                title="Words",
+                links=(
+                    CatalogLink("odesli", "https://low.bandcamp.com/track/words", "track"),
+                    CatalogLink("odesli", "https://www.youtube.com/watch?v=abcdefghijk", "track"),
+                ),
+            )
+        }
+    )
+    research, agents = steps({"listening": LinkSearchOutput(links=[])}, catalog=catalog)
+
+    await research.followup(state, DiscoveryResearchResult(results=[seeded, bare]))
+
+    _, prompt = agents.calls[0]
+    assert '"Shame"' in prompt
+    assert '"Words"' not in prompt
+
+
+async def test_followup_skips_the_model_when_streaming_pages_cover_every_result() -> None:
+    state = run_state()
+    track = likely("Words")
+    spotify = "https://open.spotify.com/track/words"
+    track.listening_links = [
+        DiscoveryListeningLink(service="Spotify", url=spotify, target_type="track")
+    ]
+    state.confirmed.add(track.id)
+    links = (
+        CatalogLink("odesli", "https://low.bandcamp.com/track/words", "track"),
+        CatalogLink("odesli", "https://www.youtube.com/watch?v=abcdefghijk", "track"),
+    )
+    catalog = FakeCatalog(by_url={spotify: CatalogRecording("Low", "Words", links=links)})
+    research, agents = steps({}, catalog=catalog)
+
+    await research.followup(state, DiscoveryResearchResult(results=[track]))
+
+    assert agents.calls == []
+    assert len(track.listening_links) == 3
 
 
 async def test_failed_followup_leaves_results_alone_unless_cancelled() -> None:

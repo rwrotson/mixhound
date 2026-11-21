@@ -317,3 +317,88 @@ async def test_verify_proposed_adds_only_matching_pages() -> None:
     assert [item.url for item in track.listening_links] == [good.url]
     assert good.reachable is True
     assert run.trusted_urls[track.id] == {good.url}
+
+
+SPOTIFY = "https://open.spotify.com/track/abc"
+YOUTUBE = "https://www.youtube.com/watch?v=xyz"
+BANDCAMP = "https://low.bandcamp.com/track/words"
+
+
+def seeded(artist: str = "Low", title: str = "Words") -> DiscoveryTrack:
+    return DiscoveryTrack(artist=artist, title=title, listening_links=[link(SPOTIFY)])
+
+
+def streaming(artist: str = "Low", title: str = "Words") -> CatalogRecording:
+    return CatalogRecording(
+        artist=artist,
+        title=title,
+        links=(CatalogLink("odesli", YOUTUBE, "track"), CatalogLink("odesli", BANDCAMP, "track")),
+    )
+
+
+async def test_resolve_links_adds_links_found_from_the_streaming_page() -> None:
+    catalog = FakeCatalog(by_url={SPOTIFY: streaming()})
+    check, _, _ = verifier(catalog)
+    run, track = state(), seeded()
+
+    remaining = await check.resolve_links(run, [track])
+
+    assert catalog.urls == [SPOTIFY]
+    assert {item.url for item in track.listening_links} == {SPOTIFY, YOUTUBE, BANDCAMP}
+    assert run.trusted_urls[track.id] == {YOUTUBE, BANDCAMP}
+    # The unchecked seed does not count; the two catalog links do.
+    assert remaining == []
+
+
+async def test_resolve_links_ignores_another_recording() -> None:
+    check, _, _ = verifier(FakeCatalog(by_url={SPOTIFY: streaming(title="Other")}))
+    track = seeded()
+
+    remaining = await check.resolve_links(state(), [track])
+
+    assert [item.url for item in track.listening_links] == [SPOTIFY]
+    assert remaining == [track]
+
+
+async def test_resolve_links_skips_tracks_without_a_new_seed() -> None:
+    catalog = FakeCatalog(by_url={SPOTIFY: streaming()})
+    check, _, _ = verifier(catalog)
+    run = state()
+    bare = DiscoveryTrack(
+        artist="Low", title="Words", listening_links=[link(BANDCAMP, service="Bandcamp")]
+    )
+    known = seeded()
+    run.recordings[known.id] = CatalogRecording(
+        artist="Low", title="Words", links=(CatalogLink("spotify", SPOTIFY, "track"),)
+    )
+
+    remaining = await check.resolve_links(run, [bare, known])
+
+    assert catalog.urls == []
+    assert remaining == [bare, known]
+
+
+async def test_resolve_links_answers_repeated_seeds_from_the_run() -> None:
+    catalog = FakeCatalog(by_url={SPOTIFY: streaming()})
+    check, _, _ = verifier(catalog)
+    run = state()
+
+    await check.resolve_links(run, [seeded()])
+    await check.resolve_links(run, [seeded()])
+
+    assert catalog.urls == [SPOTIFY]
+
+
+async def test_resolve_links_stops_when_the_catalog_is_down() -> None:
+    catalog = FakeCatalog(down=True)
+    check, _, _ = verifier(catalog)
+    run = state()
+    first, second = seeded(), seeded(title="Other")
+    second.listening_links = [link("https://open.spotify.com/track/other")]
+
+    await check.resolve_links(run, [first])
+    remaining = await check.resolve_links(run, [second])
+
+    assert run.catalog_down
+    assert catalog.urls == [SPOTIFY]
+    assert remaining == [second]

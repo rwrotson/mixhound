@@ -80,6 +80,8 @@ CANDIDATE_RELATIONS = tuple(
         (RelationKind.SAMPLES, 5),
     )
 )
+# A lookup from a streaming page: song.link and the stores add the record's other pages.
+LINK_FACETS = frozenset({Capability.IDENTITY, Capability.LINKS})
 
 SOURCE_LABELS = {"lastfm": "Last.fm", "listenbrainz": "ListenBrainz", "musicbrainz": "MusicBrainz"}
 MUSICBRAINZ_RELATIONS = frozenset(
@@ -157,6 +159,10 @@ class DeadwaxCatalog:
             relations=CANDIDATE_RELATIONS,
         )
         return await self._lookup(request)
+
+    async def links(self, url: str) -> CatalogRecording | None:
+        """Return identity and service links of the recording behind one of its pages."""
+        return await self._lookup(Request(query=Query(url=url), facets=LINK_FACETS))
 
     async def _lookup(self, request: Request) -> CatalogRecording | None:
         try:
