@@ -2,8 +2,16 @@ import json
 
 import pytest
 
+from mixhound.models.research import PageDigest, PageMention
 from mixhound.services.preparation import lead_artists
-from mixhound.services.reading import PageText, focused_text, page_text, parse_page
+from mixhound.services.reading import (
+    PageText,
+    digest_text,
+    focused_text,
+    page_text,
+    parse_page,
+    verified_digest,
+)
 
 PAGE = b"""<html><head><title> Words  | Low </title>
 <meta name="description" content="Single from the album.">
@@ -129,3 +137,59 @@ def test_lead_artists_are_distinct_names_of_the_pool() -> None:
     pool: list[dict[str, object]] = [{"artist": "Low"}, {"artist": "Low"}, {"artist": None}, {}]
 
     assert lead_artists(pool) == ["Low"]
+
+
+SOURCE = "Then  Hood played “Diesel Bus”, a slow, bowed piece.\nCodeine closed."
+
+
+def mention(artist: str, quote: str, **changes: object) -> PageMention:
+    return PageMention.model_validate(
+        {"artist": artist, "relation": "played", "quote": quote} | changes
+    )
+
+
+def test_verified_digest_keeps_mentions_whose_quote_is_on_the_page() -> None:
+    digest = PageDigest(
+        gist=["A live review."],
+        mentions=[
+            mention("Hood", 'hood played "diesel bus", a slow'),
+            mention("Bedhead", "Bedhead opened"),
+            mention("Codeine", "   "),
+            mention(" ", "Codeine closed"),
+        ],
+    )
+
+    verified = verified_digest(digest, SOURCE)
+
+    assert [item.artist for item in verified.mentions] == ["Hood"]
+    assert verified.gist == ["A live review."]
+
+
+def test_digest_text_lists_mentions_under_the_header() -> None:
+    digest = PageDigest(
+        gist=[" A live review. ", "", "Two", "Three", "Four"],
+        mentions=[
+            mention("Hood", "Hood played", title="Diesel Bus"),
+            mention("Codeine", "Codeine closed", relation=" "),
+        ],
+    )
+
+    text = digest_text(("Title: Review",), digest, 9_000)
+
+    assert text == (
+        "Title: Review\n\nGist:\n  A live review.\n  Two\n  Three\n"
+        "Mentions (quotes checked against the page):\n"
+        '- Hood — Diesel Bus · played · "Hood played"\n'
+        '- Codeine · "Codeine closed"\n'
+        "[condensed from 9000 characters of page text]"
+    )
+
+
+def test_digest_without_gist_or_mentions() -> None:
+    only = PageDigest(gist=[], mentions=[mention("Hood", "Hood played")])
+
+    assert digest_text((), only, 10) == (
+        "Mentions (quotes checked against the page):\n"
+        '- Hood · played · "Hood played"\n[condensed from 10 characters of page text]'
+    )
+    assert digest_text((), PageDigest(gist=["Gist"], mentions=[]), 10) is None

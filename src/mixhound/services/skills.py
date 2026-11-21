@@ -17,6 +17,7 @@ RESEARCH_SKILL = "music-similarity-research"
 PROFILE_SKILL = "sonic-profile"
 LINK_SEARCH_SKILL = "listening-link-search"
 ORCHESTRATION_SKILL = "discovery-orchestration"
+CONDENSE_SKILL = "page-condensing"
 # Read only by parallel strategy runs; cut from the single-pass instructions.
 STRATEGY_SECTION = "## Strategy runs"
 

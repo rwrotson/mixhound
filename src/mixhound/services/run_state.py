@@ -1,5 +1,6 @@
 import asyncio
 import time
+from collections import Counter
 from collections.abc import Awaitable, Callable, Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -14,8 +15,10 @@ from mixhound.services.ports import CatalogRecording
 from mixhound.services.reading import PageText
 
 CONCURRENCY = 4
+# The page condenser's calls, many per run, add up under this one label.
+CONDENSE_LABEL = "condense"
 # LLM calls that support the research rather than research the references themselves.
-RESEARCH_HELPER_LABELS = {"profile", "listening"}
+RESEARCH_HELPER_LABELS = {"profile", "listening", CONDENSE_LABEL}
 RESEARCH_STAGE = "research"
 # Every stage in run order, for the progress step; a run skips the ones it does not need.
 STAGE_ORDER = (
@@ -81,6 +84,25 @@ class LlmUsage:
     tool_calls: dict[str, int] = field(default_factory=dict)
     tool_chars: dict[str, int] = field(default_factory=dict)
 
+    def plus(self, other: LlmUsage) -> LlmUsage:
+        """The usage of two calls together."""
+        cost = (
+            None
+            if self.cost_usd is None and other.cost_usd is None
+            else (self.cost_usd or 0) + (other.cost_usd or 0)
+        )
+        return LlmUsage(
+            cost_usd=cost,
+            input_tokens=self.input_tokens + other.input_tokens,
+            cached_input_tokens=self.cached_input_tokens + other.cached_input_tokens,
+            output_tokens=self.output_tokens + other.output_tokens,
+            web_searches=self.web_searches + other.web_searches,
+            turns=self.turns + other.turns,
+            failed_fetches=self.failed_fetches + other.failed_fetches,
+            tool_calls=dict(Counter(self.tool_calls) + Counter(other.tool_calls)),
+            tool_chars=dict(Counter(self.tool_chars) + Counter(other.tool_chars)),
+        )
+
 
 @dataclass
 class RunState:
@@ -103,6 +125,8 @@ class RunState:
     pages: dict[str, tuple[str, PageText]] = field(default_factory=dict)
     # Artists of the candidate pool, whose paragraphs a shortened page keeps.
     focus_names: list[str] = field(default_factory=list)
+    # Condensed page texts by URL and the shortened text they were condensed from.
+    condensed: dict[tuple[str, str], str] = field(default_factory=dict)
     stage: str = "prepare"
     # What the run reports when it fails: the failure code or detail of the stage.
     detail: str = ""
@@ -166,8 +190,9 @@ class RunState:
         )
 
     def add_usage(self, label: str, usage: LlmUsage) -> None:
-        """Add one agent call's usage to the run metrics."""
-        self.usage[label] = usage
+        """Add one agent call's usage to the run metrics; calls under one label add up."""
+        known = self.usage.get(label)
+        self.usage[label] = known.plus(usage) if known is not None else usage
         metrics = self.metrics
         metrics.llm_calls += 1
         if usage.cost_usd is not None:

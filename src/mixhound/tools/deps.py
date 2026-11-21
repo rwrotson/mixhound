@@ -1,10 +1,13 @@
 import time
 from collections import Counter
+from collections.abc import Sequence
 from dataclasses import dataclass, field
+from typing import Protocol
 
 from mixhound.models.research import ResearchCandidate
 from mixhound.services.agentic import AgenticWorkspace
 from mixhound.services.ports import PageFetch, TrackCatalog, WebSearch
+from mixhound.services.reading import PageText
 from mixhound.services.research import AgentCall
 from mixhound.services.run_state import RunState
 from mixhound.services.strategies import STRATEGIES
@@ -14,6 +17,21 @@ SEARCH_TOOLS = ("search_web", "fetch_page")
 MAX_DESCRIBED = 20
 
 
+class Condenser(Protocol):
+    """Condenses a long shortened page into quotes checked against it."""
+
+    @property
+    def threshold(self) -> int:
+        """Page texts longer than this many characters are condensed."""
+        ...
+
+    async def condense(
+        self, deps: ToolDeps, url: str, page: PageText, text: str, names: Sequence[str]
+    ) -> str | None:
+        """The condensed text of a page's shortened `text`; None keeps the text as it is."""
+        ...
+
+
 @dataclass(frozen=True)
 class Toolbox:
     """The clients the agents' tools use; shared by every run."""
@@ -21,6 +39,8 @@ class Toolbox:
     fetch: PageFetch
     catalog: TrackCatalog
     search: WebSearch | None = None
+    # Condenses long pages in researching calls; None leaves them shortened only.
+    condenser: Condenser | None = None
 
 
 @dataclass

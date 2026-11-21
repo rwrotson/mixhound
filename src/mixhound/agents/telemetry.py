@@ -10,7 +10,9 @@ from pydantic_ai.messages import (
     TextPart,
     ToolCallPart,
 )
+from pydantic_ai.usage import RunUsage
 
+from mixhound.services.run_state import LlmUsage
 from mixhound.tools.deps import ToolDeps
 
 log = structlog.get_logger("mixhound.llm")
@@ -74,3 +76,19 @@ async def _after_tool(
 def telemetry() -> Hooks[ToolDeps]:
     """Hooks that log each model request's tokens and history size and each tool result's size."""
     return Hooks(after_model_request=_after_request, after_tool_execute=_after_tool)
+
+
+def call_usage(usage: RunUsage, deps: ToolDeps) -> LlmUsage:
+    """One agent call's usage and tool counts, as the run metrics keep them."""
+    return LlmUsage(
+        cost_usd=float(usage.cost) if usage.cost is not None else None,
+        # pydantic-ai counts cache reads as input; V1 metrics keep them apart.
+        input_tokens=max(usage.input_tokens - usage.cache_read_tokens, 0),
+        cached_input_tokens=usage.cache_read_tokens,
+        output_tokens=usage.output_tokens,
+        web_searches=deps.searches,
+        turns=usage.requests,
+        failed_fetches=deps.failed_fetches,
+        tool_calls=dict(deps.tool_calls),
+        tool_chars=dict(deps.tool_chars),
+    )

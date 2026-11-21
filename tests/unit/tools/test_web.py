@@ -1,13 +1,16 @@
+from collections.abc import Sequence
 from uuid import uuid4
 
 import pytest
 
 from mixhound.models.domain import DiscoveryReference, DiscoveryRun, DiscoveryRunInput
 from mixhound.services.ports import FetchError, SearchHit, SearchUnavailableError
+from mixhound.services.reading import PageText
 from mixhound.services.run_state import RunState
+from mixhound.tools.deps import Toolbox, ToolDeps
 from mixhound.tools.web import fetch_page, search_web
 from tests.fakes import FakeFetch
-from tests.support.agents import REQUESTS, FakeSearch, context, tool_deps
+from tests.support.agents import REQUESTS, FakeSearch, call, context, tool_deps
 from tests.support.factories import candidate
 
 HITS = [
@@ -152,3 +155,56 @@ async def test_cached_page_is_shortened_again_for_another_focus() -> None:
     fetch = deps.toolbox.fetch
     assert isinstance(fetch, FakeFetch)
     assert len(fetch.requests) == 1
+
+
+class FakeCondenser:
+    def __init__(self, answer: str | None, threshold: int = 1_000) -> None:
+        self.answer = answer
+        self.threshold = threshold
+        self.texts: list[str] = []
+
+    async def condense(
+        self, deps: ToolDeps, url: str, page: PageText, text: str, names: Sequence[str]
+    ) -> str | None:
+        self.texts.append(text)
+        return self.answer
+
+
+def condensing(condenser: FakeCondenser, *, notes: bool = True) -> ToolDeps:
+    deps = tool_deps(pages={"fest.example": LONG_PAGE}, agent_call=call(notes=notes))
+    toolbox = deps.toolbox
+    deps.toolbox = Toolbox(toolbox.fetch, toolbox.catalog, toolbox.search, condenser)
+    return deps
+
+
+async def test_long_page_is_condensed_once_in_research_calls() -> None:
+    condenser = FakeCondenser("Condensed.")
+    deps = condensing(condenser)
+
+    first = await fetch_page(context(deps), "https://fest.example")
+    again = await fetch_page(context(deps), "https://fest.example")
+
+    assert first == again == '<web_page url="https://fest.example">Condensed.</web_page>'
+    assert len(condenser.texts) == 1
+    assert "paragraphs without the focus names omitted" in condenser.texts[0]
+
+
+async def test_failed_condensing_returns_the_shortened_page_and_is_not_retried() -> None:
+    condenser = FakeCondenser(None)
+    deps = condensing(condenser)
+
+    first = await fetch_page(context(deps), "https://fest.example")
+    await fetch_page(context(deps), "https://fest.example")
+
+    assert "Title: Festival" in first
+    assert len(condenser.texts) == 1
+
+
+@pytest.mark.parametrize(("threshold", "notes"), [(1_000, False), (50_000, True)])
+async def test_helper_calls_and_short_pages_are_not_condensed(threshold: int, notes: bool) -> None:
+    condenser = FakeCondenser("Condensed.", threshold)
+
+    text = await fetch_page(context(condensing(condenser, notes=notes)), "https://fest.example")
+
+    assert "Title: Festival" in text
+    assert condenser.texts == []

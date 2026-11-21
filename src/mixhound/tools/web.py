@@ -83,4 +83,16 @@ async def fetch_page(ctx: RunContext[ToolDeps], url: str, focus: list[str] | Non
             return f"Could not open {url}: {error.code}{status}."
         cached = deps.state.pages[url] = (final_url, parse_page(body))
     final_url, page = cached
-    return wrap(WEB_PAGE, focused_text(page, _focus_names(deps, focus)), url=final_url)
+    names = _focus_names(deps, focus)
+    text = focused_text(page, names)
+    condenser = deps.toolbox.condenser
+    # Only researching calls: the helpers read few pages and need them as they are.
+    if deps.call.notes and condenser is not None and len(text) > condenser.threshold:
+        key = (final_url, text)
+        condensed = deps.state.condensed.get(key)
+        if condensed is None:
+            found = await condenser.condense(deps, final_url, page, text, names)
+            # A failed condensing is kept too, so the page is not condensed again.
+            condensed = deps.state.condensed[key] = found or text
+        text = condensed
+    return wrap(WEB_PAGE, text, url=final_url)

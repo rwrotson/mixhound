@@ -91,3 +91,20 @@ class LinkSearchOutput(BaseModel):
     """The listening-link follow-up's structured answer."""
 
     links: list[FoundLink]
+
+
+class PageMention(BaseModel):
+    """An artist or recording a page relates to the focus, with the page's own words."""
+
+    artist: str
+    title: str | None = None
+    # How the page relates it: "played after Duster", "remix of", "compared to", ...
+    relation: str = Field(description="How the page relates it to the focus, in a few words")
+    quote: str = Field(description="Exact words copied from the page, at most 160 characters")
+
+
+class PageDigest(BaseModel):
+    """A long page condensed by the helper model; the server checks every quote."""
+
+    gist: list[str] = Field(description="Two or three short lines on what the page is and says")
+    mentions: list[PageMention]

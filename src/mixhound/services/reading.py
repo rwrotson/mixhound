@@ -4,7 +4,8 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from html.parser import HTMLParser
 
-from mixhound.services.identity import contains_words, fold
+from mixhound.models.research import PageDigest
+from mixhound.services.identity import contains_words, fold, normalize
 
 PAGE_TEXT_LIMIT = 20_000
 # What a focused page is shortened to: paragraphs naming the focus, then the page's start.
@@ -13,6 +14,10 @@ FOCUS_TARGET = 5_000
 MIN_FOCUS_NAME = 3
 MAX_TRACK_LINE = 200
 TRUNCATED = "\n[truncated]"
+MAX_GIST = 3
+MAX_MENTIONS = 30
+MAX_QUOTE = 160
+MAX_MENTION_FIELD = 200
 _SKIPPED = {"script", "style", "noscript", "svg", "template", "head"}
 _BLOCKS = {
     "p", "div", "br", "li", "tr", "h1", "h2", "h3", "h4", "h5", "h6", "section", "article",
@@ -198,3 +203,35 @@ def _join_kept(paragraphs: list[str], kept: list[bool]) -> str:
     if skipped:
         parts.append(_omitted(skipped))
     return "\n\n".join(parts)
+
+
+def verified_digest(digest: PageDigest, source: str) -> PageDigest:
+    """The digest without the mentions whose quote does not occur in the page text."""
+    page = normalize(source)
+    mentions = [
+        mention
+        for mention in digest.mentions
+        if (quote := normalize(mention.quote)) and quote in page and mention.artist.strip()
+    ]
+    return PageDigest(gist=digest.gist, mentions=mentions)
+
+
+def digest_text(header: Iterable[str], digest: PageDigest, chars: int) -> str | None:
+    """A verified digest as page text under the page's header; None when nothing was found."""
+    if not digest.mentions:
+        return None
+    lines = [*header, ""]
+    gist = [line.strip() for line in digest.gist if line.strip()][:MAX_GIST]
+    if gist:
+        lines += ["Gist:", *(f"  {line[:MAX_MENTION_FIELD]}" for line in gist)]
+    lines.append("Mentions (quotes checked against the page):")
+    for mention in digest.mentions[:MAX_MENTIONS]:
+        name = mention.artist.strip()[:MAX_MENTION_FIELD]
+        if mention.title and mention.title.strip():
+            name += f" — {mention.title.strip()[:MAX_MENTION_FIELD]}"
+        relation = mention.relation.strip()[:MAX_MENTION_FIELD]
+        quote = mention.quote.strip()[:MAX_QUOTE]
+        parts = [name, relation, f'"{quote}"'] if relation else [name, f'"{quote}"']
+        lines.append("- " + " · ".join(parts))
+    lines.append(f"[condensed from {chars} characters of page text]")
+    return "\n".join(lines).strip()

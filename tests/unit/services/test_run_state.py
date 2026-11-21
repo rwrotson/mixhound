@@ -81,3 +81,26 @@ def test_usage_adds_up_and_helpers_are_not_research_searches() -> None:
     assert (metrics.web_searches, metrics.research_searches) == (8, 6)
     assert (metrics.turns, metrics.failed_fetches) == (3, 1)
     assert current.usage["listening"].web_searches == 2
+
+
+def test_usage_of_one_label_adds_up() -> None:
+    current = state()
+    current.add_usage(
+        "condense",
+        LlmUsage(input_tokens=10, turns=1, tool_calls={"a": 1}, tool_chars={"a": 5}),
+    )
+    current.add_usage(
+        "condense",
+        LlmUsage(cost_usd=0.1, input_tokens=5, turns=1, tool_calls={"a": 1, "b": 2}),
+    )
+
+    usage = current.usage["condense"]
+    assert (usage.cost_usd, usage.input_tokens, usage.turns) == (0.1, 15, 2)
+    assert usage.tool_calls == {"a": 2, "b": 2}
+    assert usage.tool_chars == {"a": 5}
+    assert current.metrics.llm_calls == 2
+    assert current.metrics.research_searches == 0
+
+
+def test_unpriced_usage_adds_up_to_no_cost() -> None:
+    assert LlmUsage(input_tokens=1).plus(LlmUsage(input_tokens=2)).cost_usd is None

@@ -6,6 +6,7 @@ from dataclasses import dataclass
 import httpx
 import structlog
 
+from mixhound.agents.condenser import PageCondenser
 from mixhound.agents.runner import PydanticResearchAgents
 from mixhound.config import SearchSettings, Settings
 from mixhound.infrastructure.cache import DiskCache, MemoryCache
@@ -41,7 +42,7 @@ from mixhound.services.run_events import RunEvents
 from mixhound.services.runs import RunService
 from mixhound.services.seed import Seeder
 from mixhound.services.sessions import SessionService
-from mixhound.services.skills import SkillCatalog
+from mixhound.services.skills import CONDENSE_SKILL, SkillCatalog
 from mixhound.services.verification import ResultVerifier
 from mixhound.tools.deps import Toolbox
 
@@ -160,7 +161,16 @@ async def open_container(settings: Settings) -> AsyncIterator[Container]:
         decoder = FfmpegDecoder()
         verifier = ResultVerifier(catalog, PageInspector(pages), cache)
         audio = AudioAnalyzer(pages, decoder, cache) if decoder.available() else None
-        agents = PydanticResearchAgents(models, Toolbox(pages, catalog, search))
+        condenser = (
+            PageCondenser(
+                models,
+                skills.get(CONDENSE_SKILL).instructions(),
+                settings.reading.condense_threshold,
+            )
+            if settings.reading.condense
+            else None
+        )
+        agents = PydanticResearchAgents(models, Toolbox(pages, catalog, search, condenser))
         repositories = open_repositories(settings)
         pipeline = ResearchPipeline(
             Seeder(catalog, audio),

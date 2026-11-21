@@ -13,12 +13,13 @@ from mixhound.agents.link_finder import build_link_finder
 from mixhound.agents.orchestrator import build_orchestrator
 from mixhound.agents.profiler import build_profiler
 from mixhound.agents.researcher import build_researcher
+from mixhound.agents.telemetry import call_usage
 from mixhound.models.domain import SonicProfile
 from mixhound.models.research import LinkSearchOutput, ResearchOutput, ResearchSummary
 from mixhound.services.agentic import AgenticWorkspace
 from mixhound.services.evidence import noted_output
 from mixhound.services.research import AgentCall, Effort, ResearchError
-from mixhound.services.run_state import LlmUsage, RunState
+from mixhound.services.run_state import RunState
 from mixhound.tools.deps import Toolbox, ToolDeps
 
 MAX_DETAIL = 500
@@ -51,21 +52,6 @@ def _answer(messages: list[ModelMessage]) -> str:
             ]
             return "\n".join(parts)
     return ""
-
-
-def _usage(usage: RunUsage, deps: ToolDeps) -> LlmUsage:
-    return LlmUsage(
-        cost_usd=float(usage.cost) if usage.cost is not None else None,
-        # pydantic-ai counts cache reads as input; V1 metrics keep them apart.
-        input_tokens=max(usage.input_tokens - usage.cache_read_tokens, 0),
-        cached_input_tokens=usage.cache_read_tokens,
-        output_tokens=usage.output_tokens,
-        web_searches=deps.searches,
-        turns=usage.requests,
-        failed_fetches=deps.failed_fetches,
-        tool_calls=dict(deps.tool_calls),
-        tool_chars=dict(deps.tool_chars),
-    )
 
 
 class PydanticResearchAgents:
@@ -155,6 +141,6 @@ class PydanticResearchAgents:
                     failure_code(error), str(error)[-MAX_DETAIL:], notes=notes
                 ) from error
             finally:
-                state.add_usage(call.label, _usage(usage, deps))
+                state.add_usage(call.label, call_usage(usage, deps))
         state.answers[call.label] = result.output.model_dump_json()
         return result.output

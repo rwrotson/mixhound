@@ -143,6 +143,19 @@ class LlmSettings(BaseModel):
     )
 
 
+class ReadingSettings(BaseModel):
+    """How the research agents read the web pages they open."""
+
+    condense: bool = Field(
+        default=True, description="Condense long pages with the helper model in research calls"
+    )
+    condense_threshold: int = Field(
+        default=6000,
+        ge=1000,
+        description="Characters of shortened page text above which a page is condensed",
+    )
+
+
 class StorageSettings(BaseModel):
     """Where sessions, runs and diagnostics are kept."""
 
@@ -189,6 +202,7 @@ class Settings(BaseSettings):
     deadwax: DeadwaxSettings = Field(default_factory=DeadwaxSettings)
     search: SearchSettings = Field(default_factory=SearchSettings)
     llm: LlmSettings = Field(default_factory=LlmSettings)
+    reading: ReadingSettings = Field(default_factory=ReadingSettings)
     storage: StorageSettings = Field(default_factory=StorageSettings)
     queue: QueueSettings = Field(default_factory=QueueSettings)
     cache: CacheSettings = Field(default_factory=CacheSettings)
