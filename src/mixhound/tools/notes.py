@@ -1,8 +1,14 @@
 from pydantic_ai import RunContext
 
 from mixhound.models.research import ResearchCandidate
+from mixhound.services.budgets import may_finish
 from mixhound.services.evidence import Rejection, candidate_key, candidate_track, exclusion_reason
 from mixhound.tools.deps import ToolDeps
+
+# A suggestion, not a stop: the model may still follow strong paths it has left.
+FINISH_HINT = (
+    " Enough varied candidates: you may note the unresearched recordings you saw and answer."
+)
 
 
 def record_candidate(ctx: RunContext[ToolDeps], candidate: ResearchCandidate) -> str:
@@ -29,4 +35,8 @@ def record_candidate(ctx: RunContext[ToolDeps], candidate: ResearchCandidate) ->
         return "Candidate limit reached; stop researching and answer."
     deps.notes[key] = candidate
     deps.report()
-    return f"Noted #{len(deps.notes)} ({len(deps.notes)} noted)."
+    reply = f"Noted #{len(deps.notes)} ({len(deps.notes)} noted)."
+    artists = [note.artist for note in deps.notes.values()]
+    if may_finish(artists, deps.call.target, deps.searches, deps.call.min_searches):
+        reply += FINISH_HINT
+    return reply

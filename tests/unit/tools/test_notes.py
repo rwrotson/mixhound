@@ -1,3 +1,4 @@
+from dataclasses import replace
 from uuid import uuid4
 
 import pytest
@@ -11,7 +12,7 @@ from mixhound.models.domain import (
 from mixhound.services.exclusions import Exclusions
 from mixhound.services.identity import recording_key
 from mixhound.services.run_state import RunState
-from mixhound.tools.notes import record_candidate
+from mixhound.tools.notes import FINISH_HINT, record_candidate
 from tests.support.agents import call, context, tool_deps
 from tests.support.factories import candidate
 
@@ -43,6 +44,23 @@ def test_recording_a_candidate_again_replaces_its_note_within_the_cap() -> None:
     assert deps.note(1) is deps.notes[next(iter(deps.notes))]
     assert deps.note(0) is None
     assert deps.note(3) is None
+
+
+@pytest.mark.parametrize(("searches", "hinted"), [(3, True), (2, False)])
+def test_new_notes_suggest_finishing_once_plentiful_varied_and_searched(
+    searches: int, hinted: bool
+) -> None:
+    deps = tool_deps(agent_call=replace(call(candidates=5), target=2, min_searches=3))
+    deps.calls["search_web"] = searches
+    ctx = context(deps)
+
+    replies = [
+        record_candidate(ctx, candidate(artist=f"Artist {name}", title=name)) for name in "ABC"
+    ]
+    updated = record_candidate(ctx, candidate(artist="Artist C", title="C"))
+
+    assert [reply.endswith(FINISH_HINT) for reply in replies] == [False, False, hinted]
+    assert updated == "Updated #3."
 
 
 REFERENCE = DiscoveryReference(kind="manual", artist="Duster", title="Inside Out")

@@ -59,6 +59,7 @@ def test_budget_is_divided_between_strategies() -> None:
     full = DEPTH_BUDGETS["deep"]
 
     assert strategy_budget("deep").candidates == math.ceil(full.candidates / len(STRATEGIES))
+    assert strategy_budget("deep").searches == math.ceil(full.searches / len(STRATEGIES))
     assert strategy_budget("quick").pool == DEPTH_BUDGETS["quick"].pool
     assert strategy_max_usd(3.0) == 1.0
 

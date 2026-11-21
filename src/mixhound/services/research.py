@@ -20,6 +20,7 @@ from mixhound.services.context import (
     build_context,
     previous_profile,
     profile_context,
+    research_target,
 )
 from mixhound.services.errors import MixhoundError
 from mixhound.services.evidence import merge_outputs, noted_output
@@ -76,6 +77,10 @@ class AgentCall:
     requests: int = HELPER_REQUESTS
     # The most candidates the call may note.
     candidates: int = 0
+    # Candidates the call should return and searches it should make before it may finish;
+    # a zero target never suggests finishing.
+    target: int = 0
+    min_searches: int = 0
 
 
 class ResearchError(MixhoundError):
@@ -148,6 +153,10 @@ class ResearchSteps:
             notes=True,
             requests=budget.requests,
             candidates=budget.candidates,
+            target=research_target(
+                settings.desired_count, budget.candidates, len(STRATEGIES) if strategy else 1
+            ),
+            min_searches=budget.searches,
         )
 
     async def research(self, state: RunState, prompt: str) -> ResearchOutput:

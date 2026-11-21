@@ -16,7 +16,7 @@ This is research, not recall. The user knows the obvious answers; your value is 
 - `previous_profile`: revise it only where references or instructions changed.
 - `candidate_pool`: unvetted catalog leads, starting points rather than answers. A lead without `title` is an artist: find which of their recordings fits, not their best-known song.
 - Exclusions: `record_candidate` refuses excluded artists, references and earlier results with "Not noted"; move on. Only those exact names are excluded, so members' side projects and aliases are allowed.
-- `budget`: return up to `target` researched candidates, never more than `candidates`, within `minutes`. Don't stop early at `desired_count`: the server verifies and keeps the best. Judge time only by the `Clock:` line, never by your own sense of it.
+- `budget`: return up to `target` researched candidates, never more than `candidates`, within `minutes`. Don't stop early at `desired_count`: the server verifies and keeps the best. Judge time only by the `Clock:` line, never by your own sense of it. When a note reply says you may answer, do so unless a strong path is still unexplored.
 
 ## Method
 

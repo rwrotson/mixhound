@@ -18,6 +18,7 @@ from mixhound.models.domain import (
 )
 from mixhound.models.research import FoundLink, LinkSearchOutput, ResearchCandidate, ResearchOutput
 from mixhound.services.budgets import DEPTH_BUDGETS
+from mixhound.services.context import research_target
 from mixhound.services.pages import PageInspector
 from mixhound.services.ports import CatalogLink, CatalogRecording
 from mixhound.services.research import (
@@ -92,6 +93,10 @@ async def test_research_runs_one_noted_call_within_the_run_limits() -> None:
     assert call.notes
     assert call.requests == DEPTH_BUDGETS["deep"].requests
     assert call.candidates == DEPTH_BUDGETS["deep"].candidates
+    assert call.target == research_target(
+        state.run.input.settings.desired_count, DEPTH_BUDGETS["deep"].candidates
+    )
+    assert call.min_searches == DEPTH_BUDGETS["deep"].searches
     assert "## Strategy runs" not in call.instructions
     assert not state.run.partial
 
@@ -202,6 +207,9 @@ async def test_strategies_merge_answers_and_partial_notes() -> None:
     strategy_calls = [call for call, _ in agents.calls if call.label != "profile"]
     assert {call.max_usd for call in strategy_calls} == {1.0}
     assert {call.candidates for call in strategy_calls} == {7}
+    assert {call.min_searches for call in strategy_calls} == {3}
+    desired = state.run.input.settings.desired_count
+    assert {call.target for call in strategy_calls} == {research_target(desired, 7, 3)}
     assert all("## Strategy runs" in call.instructions for call in strategy_calls)
     assert set(state.metrics.stages) == {"profile", "context", "research"}
 

@@ -33,9 +33,13 @@ def split_pool(pool: list[dict[str, object]]) -> dict[str, list[dict[str, object
 
 
 def strategy_budget(depth: str) -> DepthBudget:
-    """One strategy's share of the candidates; time is not divided."""
+    """One strategy's share of the candidates and searches; time is not divided."""
     budget = DEPTH_BUDGETS[depth]
-    return replace(budget, candidates=math.ceil(budget.candidates / len(STRATEGIES)))
+    return replace(
+        budget,
+        candidates=math.ceil(budget.candidates / len(STRATEGIES)),
+        searches=math.ceil(budget.searches / len(STRATEGIES)),
+    )
 
 
 def strategy_max_usd(max_usd: float) -> float:
