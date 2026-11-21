@@ -20,7 +20,7 @@ Tests run in parallel (xdist), in random order (randomly), with a 30 s timeout p
 
 ## Origin of the discovery logic
 
-The discovery rules are ported from `/Users/rwrotson/dev/personal/mixtable/server/src/app/discovery/` (V1). Port constants, thresholds, prompts and ordering unchanged; only adapt them to this architecture (async httpx, injected dependencies, pydantic-ai agents instead of Codex/Claude CLI subprocesses). When behaviour is unclear, read the mixtable source and its tests before inventing new rules.
+The discovery rules were first ported from `/Users/rwrotson/dev/personal/mixtable/server/src/app/discovery/` (V1). V1 is history, not a reference: constants, thresholds, prompts and ordering may change, judged by the token and run metrics in the logs and by `evals/`. Read the mixtable source when the intent of an inherited rule is unclear.
 
 ## Architecture
 

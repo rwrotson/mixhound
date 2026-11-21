@@ -10,16 +10,18 @@ type Confidence = Literal["low", "medium", "high"]
 class ResearchSource(BaseModel):
     """A source as the research agent reports it."""
 
-    url: str
-    claim: str
-    target_type: Literal["track", "album", "artist", "review", "other"]
+    url: str = Field(description="A URL you opened or saw in results; never invented")
+    claim: str = Field(description="What this page supports; for a sound source, what it describes")
+    target_type: Literal["track", "album", "artist", "review", "other"] = Field(
+        description="What the page really is"
+    )
 
 
 class ResearchPath(BaseModel):
     """A discovery path as the research agent reports it."""
 
-    strategy: str
-    explanation: str
+    strategy: str = Field(description="A short strategy name")
+    explanation: str = Field(description="The concrete connection, never why it sounds similar")
     source_url: str | None
 
 
@@ -30,27 +32,29 @@ class ResearchCandidate(BaseModel):
     established by the server, so the model is never asked for them.
     """
 
-    artist: str
-    title: str
-    artist_alt: str | None
-    title_alt: str | None
+    artist: str = Field(description="As the release credits it, in the original script")
+    title: str = Field(description="As the release credits it, in the original script")
+    artist_alt: str | None = Field(description="Transliteration or translation, otherwise null")
+    title_alt: str | None = Field(description="Transliteration or translation, otherwise null")
     album: str | None
     year: int | None
     version_qualifier: str | None
-    original_artist: str | None
-    original_title: str | None
+    original_artist: str | None = Field(description="The original artist of a cover")
+    original_title: str | None = Field(description="The original title of a cover")
     genres: list[str]
     similarity_score: int | None = Field(ge=0, le=100)
     confidence: Confidence
-    # False for a real recording seen in passing (a search result, a track list) and returned
-    # without its own research.
-    researched: bool
-    similarities: list[str]
-    differences: list[str]
-    closest_reference_ids: list[str]
-    discovery_paths: list[ResearchPath]
-    sources: list[ResearchSource]
-    listening_urls: list[str]
+    researched: bool = Field(description="False for a recording seen in passing, not studied")
+    similarities: list[str] = Field(description="Sonic reasons only")
+    differences: list[str] = Field(description="Sonic differences and unknowns")
+    closest_reference_ids: list[str] = Field(description="Only IDs from `references`")
+    discovery_paths: list[ResearchPath] = Field(description="How you found it, not why it fits")
+    sources: list[ResearchSource] = Field(
+        description="One entry per URL, including the source that describes the sound"
+    )
+    listening_urls: list[str] = Field(
+        description="Track pages you came across; don't search for them, the server does"
+    )
 
 
 class ScoreChange(BaseModel):

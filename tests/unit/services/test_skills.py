@@ -50,6 +50,12 @@ def test_research_instructions_strip_front_matter_and_strategy_section() -> None
     assert strategy.startswith(single.strip())
 
 
+def test_research_instructions_stay_short() -> None:
+    catalog = load_catalog(SKILLS)
+
+    assert len(catalog.research_instructions().split()) <= 900
+
+
 def test_resources_are_bundled_and_read_by_path(tmp_path: Path) -> None:
     directory = tmp_path / "web-research"
     (directory / "references").mkdir(parents=True)
