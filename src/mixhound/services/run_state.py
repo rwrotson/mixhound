@@ -11,6 +11,7 @@ from mixhound.services.errors import MixhoundError
 from mixhound.services.evidence import Rejection
 from mixhound.services.exclusions import NO_EXCLUSIONS, Exclusions
 from mixhound.services.ports import CatalogRecording
+from mixhound.services.reading import PageText
 
 CONCURRENCY = 4
 # LLM calls that support the research rather than research the references themselves.
@@ -99,7 +100,9 @@ class RunState:
     # Catalog answers by recording key, so a recording checked twice costs one request.
     catalog_answers: dict[str, CatalogRecording | None] = field(default_factory=dict)
     # Pages the agents opened: requested URL to final URL and page text; failures are not kept.
-    pages: dict[str, tuple[str, str]] = field(default_factory=dict)
+    pages: dict[str, tuple[str, PageText]] = field(default_factory=dict)
+    # Artists of the candidate pool, whose paragraphs a shortened page keeps.
+    focus_names: list[str] = field(default_factory=list)
     stage: str = "prepare"
     # What the run reports when it fails: the failure code or detail of the stage.
     detail: str = ""

@@ -1,6 +1,9 @@
 import json
 
-from mixhound.services.reading import page_text
+import pytest
+
+from mixhound.services.preparation import lead_artists
+from mixhound.services.reading import PageText, focused_text, page_text, parse_page
 
 PAGE = b"""<html><head><title> Words  | Low </title>
 <meta name="description" content="Single from the album.">
@@ -46,3 +49,83 @@ def test_long_page_is_truncated() -> None:
 
     assert len(text) <= 50 + len("\n[truncated]")
     assert text.endswith("\n[truncated]")
+
+
+FILLER = "Unrelated prose about the venue and the weather that evening. " * 8
+REVIEW = PageText(
+    ("Title: Review",),
+    "\n\n".join(
+        [
+            "Intro paragraph.",
+            *[FILLER] * 10,
+            "Then Duster played Inside Out to a hushed room.",
+            *[FILLER] * 10,
+            "1. Carissa's Wierd \u2013 Drunk With the Only Saint in Town\n2. Low \u2013 Words 4:21",
+            *[FILLER] * 10,
+        ]
+    ),
+)
+
+
+def test_focused_page_keeps_header_named_paragraphs_and_tracklists() -> None:
+    text = focused_text(REVIEW, ["duster"], target=1_000)
+
+    assert text.startswith("Title: Review\n\nIntro paragraph.")
+    assert "Then Duster played Inside Out" in text
+    assert "1. Carissa's Wierd \u2013 Drunk" in text
+    assert "[… 10 paragraphs without the focus names omitted]" in text
+    assert text.endswith("without the focus names omitted]")
+    assert len(text) < len(REVIEW.text()) / 4
+
+
+def test_focused_page_fills_the_target_with_other_paragraphs_in_page_order() -> None:
+    text = focused_text(REVIEW, [], target=2_000)
+
+    assert text.count(FILLER.strip()) == 3
+    assert "Then Duster" not in text
+    assert "[… 18 paragraphs without the focus names omitted]" in text
+
+
+def test_focused_page_ignores_short_names_and_matches_whole_words() -> None:
+    page = PageText((), "\n\n".join(["Lowland drift.", "By Low."]))
+
+    text = focused_text(page, ["Lo", "low"], target=0)
+
+    assert "By Low." in text
+    assert "Lowland" not in text
+
+
+def test_page_within_the_target_is_returned_whole() -> None:
+    page = parse_page(PAGE)
+
+    assert focused_text(page, []) == page_text(PAGE)
+
+
+@pytest.mark.parametrize(
+    ("paragraph", "tracklist"),
+    [
+        ("A1 Intro\nA2 Words", True),
+        ("Words 4:21", True),
+        ("Low - Words\nA long line of prose without any marks at all", True),
+        ("Prose here.\nMore prose.\nYet more prose.", False),
+        ("Opened at 10:300 sharp", False),
+    ],
+)
+def test_tracklist_paragraphs_are_kept(paragraph: str, tracklist: bool) -> None:
+    page = PageText((), "\n\n".join([FILLER, paragraph]))
+
+    assert (paragraph in focused_text(page, [], target=0)) is tracklist
+
+
+def test_focused_page_is_capped() -> None:
+    page = PageText((), "\n\n".join(["Duster " + FILLER] * 50))
+
+    text = focused_text(page, ["Duster"], target=100, limit=500)
+
+    assert text.endswith("\n[truncated]")
+
+
+def test_lead_artists_are_distinct_names_of_the_pool() -> None:
+    pool: list[dict[str, object]] = [{"artist": "Low"}, {"artist": "Low"}, {"artist": None}, {}]
+
+    assert lead_artists(pool) == ["Low"]

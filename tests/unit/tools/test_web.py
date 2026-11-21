@@ -1,9 +1,14 @@
+from uuid import uuid4
+
 import pytest
 
+from mixhound.models.domain import DiscoveryReference, DiscoveryRun, DiscoveryRunInput
 from mixhound.services.ports import FetchError, SearchHit, SearchUnavailableError
+from mixhound.services.run_state import RunState
 from mixhound.tools.web import fetch_page, search_web
 from tests.fakes import FakeFetch
 from tests.support.agents import REQUESTS, FakeSearch, context, tool_deps
+from tests.support.factories import candidate
 
 HITS = [
     SearchHit("Low - Words", "https://low.example/words", "Slowcore single"),
@@ -103,3 +108,47 @@ async def test_failed_fetch_is_not_cached() -> None:
 
     assert deps.state.pages == {}
     assert deps.failed_fetches == 2
+
+
+FILLER = "<p>" + "Unrelated prose about the venue and its long history. " * 20 + "</p>"
+LONG_PAGE = (
+    "<title>Festival</title>"
+    + FILLER * 20
+    + "<p>Duster closed the night.</p>"
+    + "<p>Hood opened.</p>"
+    + "<p>Bedhead played second.</p>"
+    + "<p>Codeine played third.</p>"
+    + FILLER * 20
+).encode()
+
+
+async def test_long_page_keeps_paragraphs_naming_focus_references_notes_and_pool() -> None:
+    reference = DiscoveryReference(kind="manual", artist="Duster", title="Inside Out")
+    state = RunState(
+        DiscoveryRun(session_id=uuid4(), input=DiscoveryRunInput(references=[reference]))
+    )
+    state.focus_names = ["Bedhead"]
+    deps = tool_deps(pages={"fest.example": LONG_PAGE}, state=state)
+    deps.notes["hood"] = candidate(artist="Hood")
+
+    text = await fetch_page(context(deps), "https://fest.example", focus=["Codeine"])
+
+    assert "Title: Festival" in text
+    for line in ("Duster closed", "Hood opened", "Bedhead played", "Codeine played"):
+        assert line in text
+    assert "paragraphs without the focus names omitted" in text
+    assert len(text) < 6_000
+
+
+async def test_cached_page_is_shortened_again_for_another_focus() -> None:
+    deps = tool_deps(pages={"fest.example": LONG_PAGE})
+
+    first = await fetch_page(context(deps), "https://fest.example", focus=["Hood"])
+    second = await fetch_page(context(deps), "https://fest.example", focus=["Codeine"])
+
+    assert "Hood opened" in first
+    assert "Codeine played" not in first
+    assert "Codeine played" in second
+    fetch = deps.toolbox.fetch
+    assert isinstance(fetch, FakeFetch)
+    assert len(fetch.requests) == 1

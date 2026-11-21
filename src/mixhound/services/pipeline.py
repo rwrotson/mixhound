@@ -26,7 +26,7 @@ from mixhound.services.evidence import (
 )
 from mixhound.services.exclusions import Exclusions
 from mixhound.services.listening import missing_links
-from mixhound.services.preparation import Preparation
+from mixhound.services.preparation import Preparation, lead_artists
 from mixhound.services.research import ResearchError, ResearchSteps
 from mixhound.services.run_state import RESEARCH_STAGE, RunCancelledError, RunState
 from mixhound.services.seed import Seeder
@@ -170,6 +170,7 @@ class ResearchPipeline:
             state.check,
         )
         state.metrics.pool_size = len(preparation.pool)
+        state.focus_names = lead_artists(preparation.pool)
         return preparation
 
     async def _verify(

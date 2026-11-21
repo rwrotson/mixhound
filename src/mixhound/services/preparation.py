@@ -22,3 +22,8 @@ class Preparation:
 
     facts: dict[UUID, ReferenceFacts] = field(default_factory=dict)
     pool: list[dict[str, object]] = field(default_factory=list)
+
+
+def lead_artists(pool: list[dict[str, object]]) -> list[str]:
+    """The distinct artist names of a candidate pool."""
+    return list(dict.fromkeys(str(lead["artist"]) for lead in pool if lead.get("artist")))

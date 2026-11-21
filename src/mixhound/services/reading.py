@@ -1,8 +1,18 @@
 import json
 import re
+from collections.abc import Iterable
+from dataclasses import dataclass
 from html.parser import HTMLParser
 
+from mixhound.services.identity import contains_words, fold
+
 PAGE_TEXT_LIMIT = 20_000
+# What a focused page is shortened to: paragraphs naming the focus, then the page's start.
+FOCUS_TARGET = 5_000
+# Shorter names ("U2" aside) match too much prose to select paragraphs by.
+MIN_FOCUS_NAME = 3
+MAX_TRACK_LINE = 200
+TRUNCATED = "\n[truncated]"
 _SKIPPED = {"script", "style", "noscript", "svg", "template", "head"}
 _BLOCKS = {
     "p", "div", "br", "li", "tr", "h1", "h2", "h3", "h4", "h5", "h6", "section", "article",
@@ -11,6 +21,10 @@ _BLOCKS = {
 _JSON_LD_KEYS = ("name", "genre", "keywords", "byArtist", "datePublished", "description")
 _SPACES = re.compile(r"[ \t\f\v]+")
 _LINES = re.compile(r"\n\s*\n+")
+# Tracklist lines: "1. ", "A2 ", a running time, or "Artist - Title" with any dash.
+_TRACK_LINE = re.compile(
+    r"^\s*(?:\d{1,3}[.)]|[A-D]\d{1,2})\s|(?<![\d:])\d{1,2}:\d{2}(?![\d:])|\S\s[-\u2013\u2014]\s\S"
+)
 
 
 class _TextParser(HTMLParser):
@@ -88,8 +102,25 @@ def _collapse(text: str) -> str:
     return _LINES.sub("\n\n", "\n".join(lines)).strip()
 
 
-def page_text(content: bytes, limit: int = PAGE_TEXT_LIMIT) -> str:
-    """Return a page's title, description, structured data and visible text, capped."""
+@dataclass(frozen=True)
+class PageText:
+    """A page's header lines (title, description, structured data) and visible body text."""
+
+    header: tuple[str, ...]
+    body: str
+
+    def text(self) -> str:
+        """Header and body as one text."""
+        header = "\n".join(self.header)
+        return f"{header}\n\n{self.body}".strip() if header else self.body
+
+
+def _cap(text: str, limit: int) -> str:
+    return text if len(text) <= limit else text[:limit].rstrip() + TRUNCATED
+
+
+def parse_page(content: bytes) -> PageText:
+    """Read a page's title, description, structured data and visible text."""
     parser = _TextParser()
     parser.feed(content.decode("utf-8", errors="replace"))
     parser.close()
@@ -98,9 +129,72 @@ def page_text(content: bytes, limit: int = PAGE_TEXT_LIMIT) -> str:
         f"Description: {_collapse(parser.description)}" if parser.description.strip() else "",
         *(fact for raw in parser.json_ld for fact in _json_ld_facts(raw)),
     ]
-    text = "\n".join(line for line in header if line)
-    body = _collapse("".join(parser.parts))
-    combined = f"{text}\n\n{body}".strip() if text else body
-    if len(combined) <= limit:
-        return combined
-    return combined[:limit].rstrip() + "\n[truncated]"
+    return PageText(tuple(line for line in header if line), _collapse("".join(parser.parts)))
+
+
+def page_text(content: bytes, limit: int = PAGE_TEXT_LIMIT) -> str:
+    """Return a page's title, description, structured data and visible text, capped."""
+    return _cap(parse_page(content).text(), limit)
+
+
+def _tracklist(paragraph: str) -> bool:
+    """Whether at least half of a paragraph's lines read like tracklist entries."""
+    lines = [line for line in paragraph.splitlines() if line.strip()]
+    tracks = sum(len(line) <= MAX_TRACK_LINE and bool(_TRACK_LINE.search(line)) for line in lines)
+    return bool(lines) and 2 * tracks >= len(lines)
+
+
+def _omitted(count: int) -> str:
+    return f"[… {count} paragraph{'s' if count > 1 else ''} without the focus names omitted]"
+
+
+def focused_text(
+    page: PageText,
+    names: Iterable[str],
+    target: int = FOCUS_TARGET,
+    limit: int = PAGE_TEXT_LIMIT,
+) -> str:
+    """Shorten a long page to its header, tracklists and paragraphs naming any of `names`.
+
+    Room left under `target` is filled with the page's first other paragraphs; the omitted
+    ones are marked. A page within `target` is returned whole.
+    """
+    whole = page.text()
+    if len(whole) <= target:
+        return whole
+    keys = [
+        key for key in dict.fromkeys(fold(name) for name in names) if len(key) >= MIN_FOCUS_NAME
+    ]
+    paragraphs = page.body.split("\n\n")
+    kept = [
+        _tracklist(paragraph) or any(contains_words(fold(paragraph), key) for key in keys)
+        for paragraph in paragraphs
+    ]
+    size = sum(len(line) + 1 for line in page.header) + sum(
+        len(paragraph) + 2 for paragraph, keep in zip(paragraphs, kept, strict=True) if keep
+    )
+    for index, paragraph in enumerate(paragraphs):
+        if kept[index]:
+            continue
+        if size + len(paragraph) + 2 > target:
+            break
+        kept[index] = True
+        size += len(paragraph) + 2
+    return _cap(PageText(page.header, _join_kept(paragraphs, kept)).text(), limit)
+
+
+def _join_kept(paragraphs: list[str], kept: list[bool]) -> str:
+    """The kept paragraphs, each run of omitted ones replaced by a marker."""
+    parts: list[str] = []
+    skipped = 0
+    for paragraph, keep in zip(paragraphs, kept, strict=True):
+        if not keep:
+            skipped += 1
+            continue
+        if skipped:
+            parts.append(_omitted(skipped))
+            skipped = 0
+        parts.append(paragraph)
+    if skipped:
+        parts.append(_omitted(skipped))
+    return "\n\n".join(parts)

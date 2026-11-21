@@ -12,7 +12,7 @@ from mixhound.services.budgets import DEPTH_BUDGETS
 from mixhound.services.context import StrategyShare, build_context
 from mixhound.services.evidence import research_result
 from mixhound.services.exclusions import Exclusions
-from mixhound.services.preparation import Preparation, ReferenceFacts
+from mixhound.services.preparation import Preparation, ReferenceFacts, lead_artists
 from mixhound.services.research import ResearchError, ResearchSteps
 from mixhound.services.run_state import RunState
 from mixhound.services.seed import (
@@ -181,6 +181,7 @@ class AgenticWorkspace:
                 limit = min(len(self.pool.leads) + self._pool_share(), size)
                 leads = self.pool.interleave([(reference, reference_leads(found.recording))], limit)
             self.state.metrics.pool_size = len(self.pool.leads)
+            self.state.focus_names = lead_artists(self.pool.leads)
             report = ReferenceReport(
                 reference,
                 found.facts,
