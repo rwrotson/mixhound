@@ -16,6 +16,7 @@ from mixhound.models.domain import (
 )
 from mixhound.models.state import RunProgress, RunStatusEvent
 from mixhound.services.errors import ConflictError, InvalidInputError
+from mixhound.services.investigations import InvestigationGraphs, InvestigationService
 from mixhound.services.ports import RunQueue
 from mixhound.services.run_events import RunEvents
 from mixhound.services.run_state import RunState
@@ -60,6 +61,8 @@ class RunService:
         executor: RunExecutor,
         *,
         events: RunEvents,
+        investigations: InvestigationService | None = None,
+        graphs: InvestigationGraphs | None = None,
         owner: bool = True,
         follow_seconds: float = FOLLOW_SECONDS,
     ) -> None:
@@ -69,6 +72,8 @@ class RunService:
         self.queue = queue
         self.executor = executor
         self.events = events
+        self.investigations = investigations
+        self.graphs = graphs
         # False when another process owns the stored runs: this one must not change them.
         self.owner = owner
         self.follow_seconds = follow_seconds
@@ -120,6 +125,8 @@ class RunService:
             # The job waits for this lock, so it starts only after the run is stored.
             position = await self.queue.submit(run.id, lambda: self._execute(run.id))
             try:
+                if self.investigations is not None:
+                    await self.investigations.attach(session)
                 await self.runs.save(run)
                 session.run_ids.append(run.id)
                 session.updated_at = now_utc()
@@ -227,7 +234,7 @@ class RunService:
         try:
             diagnostic = await self._run(state)
             # A cancellation arriving now must not leave the run stored as running.
-            await asyncio.shield(self._finish(run, diagnostic))
+            await asyncio.shield(self._finish(state, diagnostic))
         finally:
             self.active.pop(run_id, None)
             self.cancelled.discard(run_id)
@@ -239,8 +246,16 @@ class RunService:
             run.status = "running"
             await self.runs.save(run)
             self.events.emit(run)
-            await require_session(self.sessions, run.session_id)
+            session = await require_session(self.sessions, run.session_id)
             history = await run_history(self.sessions, self.runs, run)
+            state.investigation_id = session.investigation_id
+            if self.graphs is not None and state.investigation_id is not None:
+                try:
+                    state.investigation_graph = await self.graphs.load(
+                        state.investigation_id, history, session.id
+                    )
+                except Exception:
+                    log.exception("investigation_graph_read_failed run=%s", run.id)
         except asyncio.CancelledError:
             run.status, run.finished_at = "cancelled", now_utc()
             return {}
@@ -252,24 +267,33 @@ class RunService:
             return {}
         return await self.executor.execute(state, history)
 
-    async def _finish(self, run: DiscoveryRun, diagnostic: dict[str, object]) -> None:
+    async def _finish(self, state: RunState, diagnostic: dict[str, object]) -> None:
         """Store the diagnostic, then the run; a diagnostic failure does not fail the run."""
+        run = state.run
         if diagnostic:
             try:
                 await self.diagnostics.write(run.id, diagnostic)
             except Exception:
                 log.exception("run_diagnostic_write_failed run=%s", run.id)
-        await self._store(run)
+        saved = await self._store(run)
+        if saved and self.graphs is not None and state.investigation_id is not None:
+            try:
+                await self.graphs.save(state.investigation_id, run, state.observed_graph)
+            except Exception:
+                log.exception("investigation_graph_write_failed run=%s", run.id)
 
     async def _interrupt(self, run: DiscoveryRun) -> None:
         """Mark a run failed as interrupted."""
         run.status, run.failure_code, run.finished_at = "failed", "interrupted", now_utc()
         await self._store(run)
 
-    async def _store(self, run: DiscoveryRun) -> None:
+    async def _store(self, run: DiscoveryRun) -> bool:
         """Save the run and report its status, even when saving fails."""
+        saved = False
         try:
             await self.runs.save(run)
+            saved = True
         except Exception:
             log.exception("run_update_failed run=%s", run.id)
         self.events.emit(run)
+        return saved

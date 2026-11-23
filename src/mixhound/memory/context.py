@@ -1,4 +1,5 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from uuid import UUID
 
 from mixhound.memory.repository import RunRepository, SessionRepository
 from mixhound.models.domain import DiscoveryRun, DiscoverySession, DiscoveryTrack
@@ -10,6 +11,7 @@ class RunHistory:
 
     runs: list[DiscoveryRun]
     tracks: list[DiscoveryTrack]
+    investigations: dict[UUID, UUID] = field(default_factory=dict)
 
 
 async def run_history(
@@ -19,7 +21,10 @@ async def run_history(
 ) -> RunHistory:
     """Every earlier run of every session and the tracks they proposed."""
     previous: list[DiscoveryRun] = []
+    investigations: dict[UUID, UUID] = {}
     for session in await sessions.list():
+        if session.investigation_id is not None:
+            investigations[session.id] = session.investigation_id
         for run_id in session.run_ids:
             if run_id == run.id:
                 continue
@@ -29,6 +34,7 @@ async def run_history(
     return RunHistory(
         runs=previous,
         tracks=[track for old in previous for track in old.results + old.unverified_leads],
+        investigations=investigations,
     )
 
 
@@ -56,6 +62,17 @@ async def feedback_snapshot(
                         "avoid_similar": state.avoid_similar,
                         "tags": state.tags,
                         "audio": track.audio_features if marked else None,
+                        **(
+                            {"version_qualifier": track.version_qualifier}
+                            if track.version_qualifier
+                            else {}
+                        ),
+                        **(
+                            {"external_recording_id": track.external_recording_id}
+                            if track.external_recording_id
+                            else {}
+                        ),
+                        **({"isrc": track.isrc} if track.isrc else {}),
                     },
                 )
     return snapshot

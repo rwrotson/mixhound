@@ -15,6 +15,7 @@ from mixhound.services.graph.build import (
     import_facts,
     lookup_key,
 )
+from mixhound.services.graph.feedback import feedback_entity, feedback_node
 from mixhound.services.graph.model import Graph, Seed
 from mixhound.services.graph.traits import catalog_traits
 from mixhound.services.ports import (
@@ -68,11 +69,10 @@ class Expansion:
             if key := admit(self.graph, reference_entity(reference), ref_id):
                 self.pending[ref_id] = key
         self.feedback = [
-            CatalogEntity(RECORDING, title, artist=artist)
+            entity
             for item in feedback
             if item.get("avoid_similar")
-            if isinstance((title := item.get("title")), str)
-            and isinstance((artist := item.get("artist")), str)
+            if (entity := feedback_entity(item)) is not None
         ]
         self.reserve = (
             NEGATIVE_LOOKUPS
@@ -123,14 +123,16 @@ class Expansion:
             year=year if isinstance(year, int) else entity.year,
         )
         if root := admit(self.graph, entity, context, confirmed=True, previous=previous):
+            node = self.graph.nodes[root]
+            node.sources = tuple(dict.fromkeys((*node.sources, *facts.sources)))
             import_facts(self.graph, root, facts)
             catalog_traits(self.graph, root, facts)
             self.attempted.add(lookup_key(entity))
             return root
         return None
 
-    def reuse(self, recording: CatalogRecording) -> bool:
-        """Import an ordinary candidate reply for a previously established graph identity."""
+    def reuse(self, recording: CatalogRecording, *, admit_new: bool = False) -> bool:
+        """Import a confirmed reply for a known or newly published recording."""
         facts = recording.entity_facts
         if facts is None or not recording.confirmed or facts in self.answers:
             return False
@@ -146,22 +148,37 @@ class Expansion:
                 )
             )
         ]
-        return len(matching) == 1 and self.add_facts(facts, matching[0], matching[0]) is not None
+        if len(matching) == 1:
+            return self.add_facts(facts, matching[0], matching[0]) is not None
+        if not matching and admit_new:
+            return self.add_facts(facts, lookup_key(facts.entity)) is not None
+        return False
 
     def seed(self, reference: DiscoveryReference, found: CatalogRecording | None) -> str | None:
         """Activate a reference and reuse its ordinary catalog reply."""
         ref_id = str(reference.id)
         root = self.pending.get(ref_id)
+        while root in self.graph.aliases:
+            root = self.graph.aliases[root]
         if found and found.entity_facts:
             self.attempted.add(lookup_key(reference_entity(reference)))
-            root = self.add_facts(found.entity_facts, ref_id, root)
+            previous = root
+            if root is not None:
+                old_ids = set(entity_ids(self.graph.nodes[root].entity))
+                new_ids = set(entity_ids(found.entity_facts.entity))
+                if old_ids and new_ids and old_ids.isdisjoint(new_ids):
+                    previous = None
+            root = self.add_facts(found.entity_facts, ref_id, previous) or previous
         if root:
+            self.pending[ref_id] = root
+            node = self.graph.nodes[root]
+            node.confirmed |= bool(found and found.confirmed)
             self.graph.seeds[ref_id] = Seed(
                 root,
                 ref_id,
                 reference.priority,
                 reference.polarity == "negative",
-                bool(found and found.confirmed),
+                node.confirmed,
             )
         return root
 
@@ -285,12 +302,23 @@ class Expansion:
     async def _feedback(self, deadline: float, check: Callable[[], None]) -> list[str]:
         roots: list[str] = []
         for index, entity in enumerate(self.feedback):
-            if answer := await self._lookup(entity, deadline, check, negative=True):
-                ref_id = f"avoid:{index}"
-                if target := self.add_facts(answer, ref_id):
-                    self.graph.seeds[ref_id] = Seed(target, ref_id, 1, negative=True)
-                    roots.append(target)
+            ref_id = f"avoid:{index}"
+            target = feedback_node(self.graph, entity)
+            if target is None and (
+                answer := await self._lookup(entity, deadline, check, negative=True)
+            ):
+                target = self.add_facts(answer, ref_id)
+            if target is not None:
+                self.graph.seeds[ref_id] = Seed(target, ref_id, 1, negative=True)
+                roots.append(target)
         return roots
+
+    def restore_feedback(self) -> None:
+        """Activate avoid-similar marks already connected to the restored graph."""
+        for index, entity in enumerate(self.feedback):
+            if target := feedback_node(self.graph, entity):
+                ref_id = f"avoid:{index}"
+                self.graph.seeds[ref_id] = Seed(target, ref_id, 1, negative=True)
 
 
 def _confirmed(entity: CatalogEntity, answer: CatalogEntityFacts) -> bool:

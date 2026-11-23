@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from typing import Protocol
 from uuid import UUID
 
@@ -17,6 +18,18 @@ class InvestigationRepository(Protocol):
 
     async def save(self, investigation: Investigation) -> None:
         """Store an investigation."""
+        ...
+
+
+class InvestigationGraphRepository[Snapshot](Protocol):
+    """Atomically reads and updates the observations of one investigation."""
+
+    async def get(self, investigation_id: UUID) -> Snapshot:
+        """Read a detached snapshot, empty for a new investigation."""
+        ...
+
+    async def update(self, investigation_id: UUID, change: Callable[[Snapshot], None]) -> None:
+        """Apply an update to the latest snapshot and commit it atomically."""
         ...
 
 

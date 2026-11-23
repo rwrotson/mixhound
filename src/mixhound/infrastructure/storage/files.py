@@ -8,6 +8,7 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from uuid import UUID, uuid4
+from weakref import WeakValueDictionary
 
 from pydantic import BaseModel, ValidationError
 
@@ -20,6 +21,7 @@ from mixhound.models.domain import (
     Investigation,
 )
 from mixhound.services.errors import ConflictError
+from mixhound.services.graph.snapshot import GraphSnapshot
 
 DIAGNOSTICS_DAYS = 30
 
@@ -124,6 +126,36 @@ class FileInvestigations:
                 self._path(investigation.id), investigation.model_dump_json(indent=2)
             )
         )
+
+
+class FileInvestigationGraphs:
+    """Store each investigation's observations in one durable snapshot."""
+
+    def __init__(self, store: FileStore) -> None:
+        self.store = store
+        self.locks: WeakValueDictionary[UUID, asyncio.Lock] = WeakValueDictionary()
+
+    def _path(self, investigation_id: UUID) -> Path:
+        return self.store.root / "investigations" / str(investigation_id) / "graph.json"
+
+    def _read(self, investigation_id: UUID) -> GraphSnapshot:
+        return self.store.read(self._path(investigation_id), GraphSnapshot) or GraphSnapshot()
+
+    async def get(self, investigation_id: UUID) -> GraphSnapshot:
+        """Read a fresh snapshot from disk."""
+        return await self.store.run(lambda: self._read(investigation_id))
+
+    async def update(self, investigation_id: UUID, change: Callable[[GraphSnapshot], None]) -> None:
+        """Merge observations without overwriting concurrent changes."""
+
+        def write() -> None:
+            snapshot = self._read(investigation_id)
+            change(snapshot)
+            self.store.write(self._path(investigation_id), snapshot.model_dump_json())
+
+        lock = self.locks.setdefault(investigation_id, asyncio.Lock())
+        async with lock:
+            await self.store.run(write)
 
 
 class FileSessions:

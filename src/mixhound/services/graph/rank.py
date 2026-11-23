@@ -12,6 +12,7 @@ from mixhound.services.ports import CatalogSource
 SCENE_YEARS = 3
 MIN_ROSTER_RELEASES = 2
 CONVERGENCE = 1e-9
+DISCOVERY_CONFIDENCE = {"low": 0.25, "medium": 0.5, "high": 0.75}
 
 type Rows = dict[str, dict[tuple[str, str], float]]
 type WeightedNeighbors = dict[tuple[str, str], list[tuple[float, str]]]
@@ -110,7 +111,12 @@ def _catalog_transitions(graph: Graph) -> Rows:
     for (left, kind, right), facts in sorted(graph.edges.items()):
         observations = [observation for fact in facts for observation in fact.similarity]
         weight = 1.0
-        if observations:
+        if kind == "discovered":
+            weight = max(
+                (DISCOVERY_CONFIDENCE.get(fact.confidence or "low", 0.25) for fact in facts),
+                default=0.0,
+            )
+        elif observations:
             weight = max(
                 1 / observation.rank
                 if observation.score is None
@@ -119,7 +125,7 @@ def _catalog_transitions(graph: Graph) -> Rows:
             )
         if weight:
             rows[left][kind, right] = weight
-            if kind not in SIMILAR:
+            if kind not in SIMILAR and kind != "discovered":
                 rows[right][kind, left] = weight
     return rows
 
@@ -220,7 +226,8 @@ def _transitions(graph: Graph) -> Rows:
             _, target = edge
             node = graph.nodes[target]
             popularity = node.listeners if node.listeners is not None else len(rows.get(target, ()))
-            row[edge] = weight / (1 + math.log1p(max(0, popularity)))
+            feedback = graph.feedback_weights.get(target, 1.0)
+            row[edge] = weight * feedback / (1 + math.log1p(max(0, popularity)))
     return rows
 
 

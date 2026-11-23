@@ -14,6 +14,7 @@ from mixhound.services.evidence import research_result
 from mixhound.services.exclusions import Exclusions
 from mixhound.services.graph.browse import neighbors
 from mixhound.services.graph.expand import Expansion
+from mixhound.services.graph.feedback import apply_feedback
 from mixhound.services.graph.rank import rank
 from mixhound.services.graph.traits import aggregate_traits, page_traits
 from mixhound.services.ports import CatalogLead, CatalogRecording, CatalogSource
@@ -39,10 +40,9 @@ MIN_DELEGATE_SECONDS = 60.0
 MAX_BRIEF = 1000
 MAX_GRAPH_CALLS = 15
 UNKNOWN_NODE = "Unknown graph node. Use a reference ID or a handle shown by a graph tool."
-# Appended to the agentic prompt, whose references carry no catalog facts or pool yet.
 ORCHESTRATION_NOTE = (
-    "\nCatalog facts, measured audio and the candidate pool are not prepared yet: call "
-    "lookup_reference for each reference you need them for."
+    "\nCall lookup_reference to inspect catalog facts, measured audio and candidate leads "
+    "for each reference. Use graph_neighbors to inspect any known connections."
 )
 
 
@@ -54,7 +54,7 @@ class ReferenceReport:
     facts: ReferenceFacts
     found: bool
     catalog_down: bool
-    # Leads this lookup added to the run's candidate pool.
+    # Leads added by the lookup or already available for the restored reference.
     leads: list[dict[str, object]]
 
 
@@ -158,15 +158,30 @@ class AgenticWorkspace:
             state.run.input.feedback,
             self.seeder.sources,
         )
+        state.observed_graph = self.expansion.graph
         self._legacy: list[tuple[DiscoveryReference, list[list[CatalogLead]]]] = []
         # Strategy answers kept for the server-side merge with the orchestrator's answer.
         self.delegated: dict[str, ResearchOutput] = {}
         self._reports: dict[UUID, ReferenceReport] = {}
+        self._described: list[CatalogRecording] = []
         self._started: set[str] = set()
         self._lookups = asyncio.Lock()
         self._graph_calls = 0
         state.ingest_graph_page = self.ingest_page
         state.ingest_graph_recording = self.ingest_recording
+        self._restore_references(references)
+
+    def _restore_references(self, references: list[DiscoveryReference]) -> None:
+        snapshot = self.state.investigation_graph
+        if snapshot is None:
+            return
+        loaded = snapshot.restore(self.expansion.graph, self.expansion.pending)
+        for reference in references:
+            if str(reference.id) in loaded:
+                self.expansion.seed(reference, None)
+        if loaded:
+            self.expansion.restore_feedback()
+            self._refresh_pool()
 
     @property
     def references(self) -> list[DiscoveryReference]:
@@ -213,6 +228,7 @@ class AgenticWorkspace:
         size = DEPTH_BUDGETS[self.state.run.input.settings.depth].pool
         references = {str(ref.id): ref for ref in self.references}
         lastfm = 0
+        apply_feedback(graph, self.state.run.input.feedback)
         ranked = rank(graph)
         label_quota = (3 * size + 9) // 10
         per_reference: dict[str, int] = {}
@@ -282,8 +298,23 @@ class AgenticWorkspace:
 
     def ingest_recording(self, recording: CatalogRecording) -> None:
         """Reuse richer catalog facts when an ordinary lookup knows a graph recording."""
+        self._described.append(recording)
         if self.expansion.reuse(recording):
             self._refresh_pool()
+
+    def finish_observations(self) -> None:
+        """Keep confirmed catalog replies collected while researching and verifying."""
+        for recording in (*self._described, *self.state.catalog_answers.values()):
+            if recording is not None:
+                self.expansion.reuse(recording, admit_new=True)
+
+    def _seed_reference(
+        self, reference: DiscoveryReference, recording: CatalogRecording | None
+    ) -> str | None:
+        snapshot = self.state.investigation_graph
+        if snapshot is not None and recording and recording.confirmed and recording.entity_facts:
+            snapshot.restore_identity(self.expansion.graph, recording.entity_facts.entity)
+        return self.expansion.seed(reference, recording)
 
     async def lookup_reference(
         self,
@@ -301,11 +332,17 @@ class AgenticWorkspace:
             found = await self.seeder.lookup(reference, catalog=not self.state.catalog_down)
             self.state.catalog_down = self.state.catalog_down or found.catalog_down
             self.preparation.facts[reference.id] = found.facts
-            old = {(item.get("artist"), item.get("title")) for item in self.preparation.pool}
+            old = {
+                (item.get("artist"), item.get("title"))
+                for item in self.preparation.pool
+                if item.get("reference_id") != str(reference.id)
+            }
             if reference.id in self.seed_ids or reference.polarity == "negative":
-                root = self.expansion.seed(reference, found.recording)
+                root = self._seed_reference(reference, found.recording)
                 if root:
-                    self.expansion.graph.nodes[root].audio = found.facts.audio
+                    node = self.expansion.graph.nodes[root]
+                    node.audio = found.facts.audio or node.audio
+                    found.facts.audio = node.audio
                     await self.expansion.expand(
                         root,
                         negative=reference.polarity == "negative",

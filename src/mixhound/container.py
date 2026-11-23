@@ -23,6 +23,7 @@ from mixhound.infrastructure.search.searxng import Pacer, SearxngSearch
 from mixhound.infrastructure.skills import load_catalog
 from mixhound.infrastructure.storage.files import (
     FileDiagnostics,
+    FileInvestigationGraphs,
     FileInvestigations,
     FileRuns,
     FileSessions,
@@ -30,6 +31,7 @@ from mixhound.infrastructure.storage.files import (
 )
 from mixhound.infrastructure.storage.memory import (
     MemoryDiagnostics,
+    MemoryInvestigationGraphs,
     MemoryInvestigations,
     MemoryRuns,
     MemorySessions,
@@ -37,6 +39,7 @@ from mixhound.infrastructure.storage.memory import (
 from mixhound.infrastructure.storage.owner import claim_owner
 from mixhound.memory.repository import (
     DiagnosticsRepository,
+    InvestigationGraphRepository,
     InvestigationRepository,
     RunRepository,
     SessionRepository,
@@ -44,7 +47,8 @@ from mixhound.memory.repository import (
 from mixhound.models.responses import ProvidersOut
 from mixhound.services.audio import AudioAnalyzer, AudioMatcher
 from mixhound.services.discovery import DiscoveryExecutor
-from mixhound.services.investigations import InvestigationService
+from mixhound.services.graph.snapshot import GraphSnapshot
+from mixhound.services.investigations import InvestigationGraphs, InvestigationService
 from mixhound.services.pages import PageInspector
 from mixhound.services.ports import (
     AudioDecoder,
@@ -72,6 +76,7 @@ class Repositories:
     runs: RunRepository
     diagnostics: DiagnosticsRepository
     investigations: InvestigationRepository
+    graphs: InvestigationGraphRepository[GraphSnapshot]
 
 
 @dataclass(frozen=True)
@@ -99,11 +104,19 @@ def open_repositories(settings: Settings) -> Repositories:
     """Create the repositories of the configured storage backend."""
     if settings.storage.backend == "memory":
         return Repositories(
-            MemorySessions(), MemoryRuns(), MemoryDiagnostics(), MemoryInvestigations()
+            MemorySessions(),
+            MemoryRuns(),
+            MemoryDiagnostics(),
+            MemoryInvestigations(),
+            MemoryInvestigationGraphs(),
         )
     store = FileStore(settings.data_dir / "store")
     return Repositories(
-        FileSessions(store), FileRuns(store), FileDiagnostics(store), FileInvestigations(store)
+        FileSessions(store),
+        FileRuns(store),
+        FileDiagnostics(store),
+        FileInvestigations(store),
+        FileInvestigationGraphs(store),
     )
 
 
@@ -215,6 +228,8 @@ async def open_container(settings: Settings) -> AsyncIterator[Container]:
             queue,
             discovery,
             events=RunEvents(),
+            investigations=investigations,
+            graphs=InvestigationGraphs(repositories.graphs),
             owner=owner,
         )
         stack.push_async_callback(runs.shutdown)

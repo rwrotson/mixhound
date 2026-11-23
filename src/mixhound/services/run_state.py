@@ -16,6 +16,8 @@ from mixhound.models.state import RunProgress
 from mixhound.services.errors import MixhoundError
 from mixhound.services.evidence import Rejection
 from mixhound.services.exclusions import NO_EXCLUSIONS, Exclusions
+from mixhound.services.graph.model import Graph
+from mixhound.services.graph.snapshot import GraphSnapshot
 from mixhound.services.ports import CatalogRecording
 from mixhound.services.reading import PageText
 
@@ -120,6 +122,9 @@ class RunState:
     trusted_urls: dict[UUID, set[str]] = field(default_factory=dict)
     # Catalog answers per result, read again by the audio match and the agents.
     recordings: dict[UUID, CatalogRecording] = field(default_factory=dict)
+    investigation_id: UUID | None = None
+    investigation_graph: GraphSnapshot | None = None
+    observed_graph: Graph | None = None
     catalog_down: bool = False
     # Earlier proposals of the session, which the tools refuse as candidates.
     exclusions: Exclusions = NO_EXCLUSIONS

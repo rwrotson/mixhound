@@ -1,4 +1,6 @@
 from dataclasses import dataclass, field
+from typing import Literal
+from uuid import UUID
 
 from mixhound.services.audio_features import AudioFeatures
 from mixhound.services.ports import CatalogEntity, CatalogSimilarity, CatalogSource
@@ -15,6 +17,9 @@ class Evidence:
     sources: tuple[CatalogSource, ...]
     note: str | None = None
     similarity: tuple[CatalogSimilarity, ...] = ()
+    run_id: UUID | None = None
+    strategy: str | None = None
+    confidence: Literal["low", "medium", "high"] | None = None
 
 
 @dataclass
@@ -25,6 +30,8 @@ class Node:
     listeners: float | None = None
     audio: AudioFeatures | None = None
     handle: str | None = None
+    confirmed: bool = False
+    sources: tuple[CatalogSource, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -48,6 +55,8 @@ class Graph:
     neighbors: dict[str, set[str]] = field(default_factory=dict)
     catalog_neighbors: dict[str, set[str]] = field(default_factory=dict)
     handles: dict[str, str] = field(default_factory=dict)
+    aliases: dict[str, str] = field(default_factory=dict)
+    feedback_weights: dict[str, float] = field(default_factory=dict)
 
     def handle(self, key: str) -> str:
         """Return the short run-local handle of an existing node."""

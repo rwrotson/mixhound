@@ -1,7 +1,9 @@
+from collections.abc import Callable
 from uuid import UUID
 
 from mixhound.infrastructure.storage.records import ACTIVE_STATUSES, check_run_update
 from mixhound.models.domain import DiscoveryRun, DiscoverySession, DiscoverySettings, Investigation
+from mixhound.services.graph.snapshot import GraphSnapshot
 
 
 class MemoryInvestigations:
@@ -27,6 +29,24 @@ class MemoryInvestigations:
     async def save(self, investigation: Investigation) -> None:
         """Store a copy of an investigation."""
         self.investigations[investigation.id] = investigation.model_copy(deep=True)
+
+
+class MemoryInvestigationGraphs:
+    """Keep investigation graph snapshots in memory."""
+
+    def __init__(self) -> None:
+        self.graphs: dict[UUID, GraphSnapshot] = {}
+
+    async def get(self, investigation_id: UUID) -> GraphSnapshot:
+        """Return an independent snapshot."""
+        snapshot = self.graphs.get(investigation_id)
+        return snapshot.model_copy(deep=True) if snapshot is not None else GraphSnapshot()
+
+    async def update(self, investigation_id: UUID, change: Callable[[GraphSnapshot], None]) -> None:
+        """Apply a synchronous change before replacing the stored snapshot."""
+        snapshot = await self.get(investigation_id)
+        change(snapshot)
+        self.graphs[investigation_id] = snapshot
 
 
 class MemorySessions:

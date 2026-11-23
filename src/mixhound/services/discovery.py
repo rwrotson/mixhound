@@ -85,13 +85,17 @@ class DiscoveryExecutor:
             )
             # The workspace's pool grows as the orchestrator looks references up.
             state.pool = workspace.preparation.pool
-        with state.enter("context"):
-            prompt, exclusions = build_context(run, history)
-        with state.enter(RESEARCH_STAGE):
-            output = await _salvaging(
-                state, self._orchestrate(state, prompt + ORCHESTRATION_NOTE, workspace)
-            )
-        await self._finalize(state, output, workspace, exclusions)
+        try:
+            with state.enter("context"):
+                prompt, exclusions = build_context(run, history)
+            with state.enter(RESEARCH_STAGE):
+                output = await _salvaging(
+                    state, self._orchestrate(state, prompt + ORCHESTRATION_NOTE, workspace)
+                )
+            await self._finalize(state, output, workspace, exclusions)
+        finally:
+            if state.investigation_id is not None:
+                workspace.finish_observations()
 
     async def _orchestrate(
         self, state: RunState, prompt: str, workspace: AgenticWorkspace

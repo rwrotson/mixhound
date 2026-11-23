@@ -74,12 +74,15 @@ def _remap(graph: Graph, old: str, new: str) -> None:
         return
     retired = graph.nodes.pop(old)
     node = graph.nodes[new]
+    graph.aliases[old] = new
     node.handle = node.handle or retired.handle
     for handle, key in graph.handles.items():
         if key == old:
             graph.handles[handle] = new
     node.audio = node.audio or retired.audio
     node.listeners = node.listeners if node.listeners is not None else retired.listeners
+    node.confirmed |= retired.confirmed
+    node.sources = tuple(dict.fromkeys((*node.sources, *retired.sources)))
     for (left, kind, right), evidence in list(graph.edges.items()):
         if old in (left, right):
             del graph.edges[left, kind, right]
@@ -90,6 +93,8 @@ def _remap(graph: Graph, old: str, new: str) -> None:
 
 
 def _remap_indexes(graph: Graph, old: str, new: str) -> None:
+    if old in graph.feedback_weights:
+        graph.feedback_weights[new] = graph.feedback_weights.pop(old)
     graph.neighbors.clear()
     for left, _, right in graph.edges:
         graph.neighbors.setdefault(left, set()).add(right)
