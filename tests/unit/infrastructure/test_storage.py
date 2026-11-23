@@ -8,6 +8,7 @@ import pytest
 
 from mixhound.infrastructure.storage.files import (
     FileDiagnostics,
+    FileInvestigations,
     FileRuns,
     FileSessions,
     FileStore,
@@ -22,6 +23,7 @@ from mixhound.models.domain import (
     DiscoverySession,
     DiscoverySettings,
     DiscoveryTrack,
+    Investigation,
     RunMetrics,
 )
 
@@ -35,6 +37,24 @@ RUNS: list[Factory[RunRepository]] = [
     lambda _: MemoryRuns(),
     lambda root: FileRuns(FileStore(root)),
 ]
+
+
+async def test_file_investigations_survive_reopening(tmp_path: Path) -> None:
+    first = Investigation(title="First")
+    second = Investigation(title="Second")
+    repository = FileInvestigations(FileStore(tmp_path))
+    await repository.save(second)
+    await repository.save(first)
+
+    reopened = FileInvestigations(FileStore(tmp_path))
+    assert await reopened.get(first.id) == first
+    assert await reopened.get(uuid4()) is None
+    assert await reopened.list() == [first, second]
+
+
+def test_old_session_loads_without_investigation() -> None:
+    session = DiscoverySession.model_validate_json('{"name": "Before investigations"}')
+    assert session.investigation_id is None
 
 
 @pytest.mark.parametrize("factory", SESSIONS, ids=["memory", "files"])

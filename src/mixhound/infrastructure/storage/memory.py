@@ -1,7 +1,32 @@
 from uuid import UUID
 
 from mixhound.infrastructure.storage.records import ACTIVE_STATUSES, check_run_update
-from mixhound.models.domain import DiscoveryRun, DiscoverySession, DiscoverySettings
+from mixhound.models.domain import DiscoveryRun, DiscoverySession, DiscoverySettings, Investigation
+
+
+class MemoryInvestigations:
+    """Investigation metadata kept in process memory."""
+
+    def __init__(self) -> None:
+        self.investigations: dict[UUID, Investigation] = {}
+
+    async def list(self) -> list[Investigation]:
+        """Return independent copies in creation order."""
+        return [
+            item.model_copy(deep=True)
+            for item in sorted(
+                self.investigations.values(), key=lambda item: (item.created_at, item.id)
+            )
+        ]
+
+    async def get(self, investigation_id: UUID) -> Investigation | None:
+        """Return a copy of the requested investigation."""
+        item = self.investigations.get(investigation_id)
+        return item.model_copy(deep=True) if item is not None else None
+
+    async def save(self, investigation: Investigation) -> None:
+        """Store a copy of an investigation."""
+        self.investigations[investigation.id] = investigation.model_copy(deep=True)
 
 
 class MemorySessions:

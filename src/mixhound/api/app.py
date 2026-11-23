@@ -8,6 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.routing import APIRoute
 
 from mixhound.api.health import router as health_router
+from mixhound.api.investigations import router as investigations_router
 from mixhound.api.problems import register_error_handlers
 from mixhound.api.providers import router as providers_router
 from mixhound.api.runs import router as runs_router
@@ -51,6 +52,6 @@ def build_api(settings: ApiSettings, resources: Lifespan) -> FastAPI:
         )
     register_error_handlers(application)
     application.include_router(health_router)
-    for router in (sessions_router, runs_router, providers_router):
+    for router in (sessions_router, runs_router, providers_router, investigations_router):
         application.include_router(router, prefix=API_PREFIX)
     return application

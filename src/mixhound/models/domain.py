@@ -337,10 +337,17 @@ class FeedbackState(Record):
             (self.polarity, self.weight), self.skipped = legacy_mark(event.rating), False
 
 
+class Investigation(DatedRecord):
+    """A research project that can span several sessions."""
+
+    title: str = Field(min_length=1)
+
+
 class DiscoverySession(DatedRecord):
     """A named set of references, instructions and settings, with its runs and feedback."""
 
     name: str
+    investigation_id: UUID | None = None
     references: list[DiscoveryReference] = Field(default_factory=list)
     instructions: str = ""
     settings: DiscoverySettings = Field(default_factory=DiscoverySettings)

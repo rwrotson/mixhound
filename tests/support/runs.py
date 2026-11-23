@@ -9,10 +9,16 @@ from fastapi import FastAPI
 from mixhound.api.app import build_api
 from mixhound.config import ApiSettings
 from mixhound.infrastructure.queue import AsyncioRunQueue
-from mixhound.infrastructure.storage.memory import MemoryDiagnostics, MemoryRuns, MemorySessions
+from mixhound.infrastructure.storage.memory import (
+    MemoryDiagnostics,
+    MemoryInvestigations,
+    MemoryRuns,
+    MemorySessions,
+)
 from mixhound.memory.context import RunHistory
 from mixhound.models.domain import DiscoveryReference, DiscoverySession, now_utc
 from mixhound.models.responses import ProvidersOut
+from mixhound.services.investigations import InvestigationService
 from mixhound.services.pages import PageInspector
 from mixhound.services.run_events import RunEvents
 from mixhound.services.run_state import RESEARCH_STAGE, RunState
@@ -80,7 +86,10 @@ class Harness:
             owner=self.owner,
             follow_seconds=0.01,
         )
-        self.session_service = SessionService(self.sessions, self.runs, PageInspector(self.fetch))
+        self.investigations = InvestigationService(MemoryInvestigations())
+        self.session_service = SessionService(
+            self.sessions, self.runs, PageInspector(self.fetch), self.investigations
+        )
 
     async def session(self, *references: DiscoveryReference) -> DiscoverySession:
         """Store a session with the given references."""
@@ -107,6 +116,7 @@ class Resources:
     sessions: SessionService
     runs: RunService
     providers: ProvidersOut
+    investigations: InvestigationService
 
 
 def api(harness: Harness) -> FastAPI:
@@ -114,6 +124,8 @@ def api(harness: Harness) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan() -> AsyncIterator[Resources]:
-        yield Resources(harness.session_service, harness.service, harness.providers)
+        yield Resources(
+            harness.session_service, harness.service, harness.providers, harness.investigations
+        )
 
     return build_api(ApiSettings(), lifespan)

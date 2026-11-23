@@ -12,7 +12,13 @@ from uuid import UUID, uuid4
 from pydantic import BaseModel, ValidationError
 
 from mixhound.infrastructure.storage.records import ACTIVE_STATUSES, check_run_update
-from mixhound.models.domain import DiscoveryIndex, DiscoveryRun, DiscoverySession, DiscoverySettings
+from mixhound.models.domain import (
+    DiscoveryIndex,
+    DiscoveryRun,
+    DiscoverySession,
+    DiscoverySettings,
+    Investigation,
+)
 from mixhound.services.errors import ConflictError
 
 DIAGNOSTICS_DAYS = 30
@@ -78,6 +84,46 @@ class FileStore:
                 return work()
 
         return await asyncio.to_thread(locked)
+
+
+class FileInvestigations:
+    """Investigation metadata stored alongside each project's graph."""
+
+    def __init__(self, store: FileStore) -> None:
+        self.store = store
+        self.directory = store.root / "investigations"
+
+    def _path(self, investigation_id: UUID) -> Path:
+        return self.directory / str(investigation_id) / "investigation.json"
+
+    async def list(self) -> list[Investigation]:
+        """Read every investigation in creation order."""
+
+        def read() -> list[Investigation]:
+            investigations = (
+                self.store.read(path, Investigation)
+                for path in self.directory.glob("*/investigation.json")
+            )
+            return sorted(
+                (item for item in investigations if item is not None),
+                key=lambda item: (item.created_at, item.id),
+            )
+
+        return await self.store.run(read)
+
+    async def get(self, investigation_id: UUID) -> Investigation | None:
+        """Read the metadata of the requested investigation."""
+        return await self.store.run(
+            lambda: self.store.read(self._path(investigation_id), Investigation)
+        )
+
+    async def save(self, investigation: Investigation) -> None:
+        """Atomically store the metadata of an investigation."""
+        await self.store.run(
+            lambda: self.store.write(
+                self._path(investigation.id), investigation.model_dump_json(indent=2)
+            )
+        )
 
 
 class FileSessions:

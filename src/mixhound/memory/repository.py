@@ -1,7 +1,23 @@
 from typing import Protocol
 from uuid import UUID
 
-from mixhound.models.domain import DiscoveryRun, DiscoverySession, DiscoverySettings
+from mixhound.models.domain import DiscoveryRun, DiscoverySession, DiscoverySettings, Investigation
+
+
+class InvestigationRepository(Protocol):
+    """Stores metadata for investigations."""
+
+    async def list(self) -> list[Investigation]:
+        """Return the investigations in creation order."""
+        ...
+
+    async def get(self, investigation_id: UUID) -> Investigation | None:
+        """Return an investigation, if it exists."""
+        ...
+
+    async def save(self, investigation: Investigation) -> None:
+        """Store an investigation."""
+        ...
 
 
 class SessionRepository(Protocol):

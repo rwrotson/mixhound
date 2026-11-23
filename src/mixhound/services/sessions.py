@@ -13,6 +13,7 @@ from mixhound.models.domain import (
 )
 from mixhound.services.errors import InvalidInputError, NotFoundError
 from mixhound.services.identity import parse_manual_references
+from mixhound.services.investigations import InvestigationService
 from mixhound.services.pages import PageInspector, PageRecording
 from mixhound.services.ports import FetchError
 
@@ -65,11 +66,16 @@ class SessionService:
     """Sessions, their references and feedback, and the defaults of new sessions."""
 
     def __init__(
-        self, sessions: SessionRepository, runs: RunRepository, inspector: PageInspector
+        self,
+        sessions: SessionRepository,
+        runs: RunRepository,
+        inspector: PageInspector,
+        investigations: InvestigationService,
     ) -> None:
         self.sessions = sessions
         self.runs = runs
         self.inspector = inspector
+        self.investigations = investigations
 
     async def list_all(self) -> list[DiscoverySession]:
         """Return every session, oldest first."""
@@ -85,6 +91,8 @@ class SessionService:
         instructions: str,
         references: list[DiscoveryReference],
         settings: DiscoverySettings | None,
+        *,
+        investigation_id: UUID | None = None,
     ) -> DiscoverySession:
         """Create a session; without settings it starts from the defaults."""
         session = DiscoverySession(
@@ -93,6 +101,12 @@ class SessionService:
             references=references,
             settings=settings if settings is not None else await self.sessions.default_settings(),
         )
+        investigation = (
+            await self.investigations.create(name)
+            if investigation_id is None
+            else await self.investigations.get(investigation_id)
+        )
+        session.investigation_id = investigation.id
         await self.sessions.save(session)
         return session
 

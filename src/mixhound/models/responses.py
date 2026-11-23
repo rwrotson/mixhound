@@ -68,12 +68,21 @@ class FeedbackEventOut(ApiOut):
     enabled: bool
 
 
+class InvestigationOut(ApiOut):
+    """Public metadata for a research project."""
+
+    id: UUID
+    title: str
+    created_at: datetime
+
+
 class SessionOut(ApiOut):
     """A session with its references, settings, runs and feedback."""
 
     id: UUID
     created_at: datetime
     name: str
+    investigation_id: UUID | None
     references: list[ReferenceOut]
     instructions: str
     settings: SettingsOut

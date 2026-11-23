@@ -21,7 +21,11 @@ async def create(payload: SessionIn, sessions: SessionsDep) -> SessionOut:
     """Create a session."""
     return SessionOut.model_validate(
         await sessions.create(
-            payload.name, payload.instructions, payload.references, payload.settings
+            payload.name,
+            payload.instructions,
+            payload.references,
+            payload.settings,
+            investigation_id=payload.investigation_id,
         )
     )
 

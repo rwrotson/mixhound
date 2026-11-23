@@ -3,12 +3,18 @@ from typing import Annotated, Protocol
 from fastapi import Depends, Request
 
 from mixhound.models.responses import ProvidersOut
+from mixhound.services.investigations import InvestigationService
 from mixhound.services.runs import RunService
 from mixhound.services.sessions import SessionService
 
 
 class Services(Protocol):
     """What the routes use from the application resources."""
+
+    @property
+    def investigations(self) -> InvestigationService:
+        """Investigation metadata."""
+        ...
 
     @property
     def sessions(self) -> SessionService:
@@ -37,11 +43,17 @@ def sessions(request: Request) -> SessionService:
     return services(request).sessions
 
 
+def investigations(request: Request) -> InvestigationService:
+    """Return the investigation service."""
+    return services(request).investigations
+
+
 def runs(request: Request) -> RunService:
     """Return the run service."""
     return services(request).runs
 
 
 ServicesDep = Annotated[Services, Depends(services)]
+InvestigationsDep = Annotated[InvestigationService, Depends(investigations)]
 SessionsDep = Annotated[SessionService, Depends(sessions)]
 RunsDep = Annotated[RunService, Depends(runs)]

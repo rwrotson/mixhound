@@ -21,13 +21,30 @@ from mixhound.infrastructure.search.cached import CachedSearch
 from mixhound.infrastructure.search.fallback import FallbackSearch
 from mixhound.infrastructure.search.searxng import Pacer, SearxngSearch
 from mixhound.infrastructure.skills import load_catalog
-from mixhound.infrastructure.storage.files import FileDiagnostics, FileRuns, FileSessions, FileStore
-from mixhound.infrastructure.storage.memory import MemoryDiagnostics, MemoryRuns, MemorySessions
+from mixhound.infrastructure.storage.files import (
+    FileDiagnostics,
+    FileInvestigations,
+    FileRuns,
+    FileSessions,
+    FileStore,
+)
+from mixhound.infrastructure.storage.memory import (
+    MemoryDiagnostics,
+    MemoryInvestigations,
+    MemoryRuns,
+    MemorySessions,
+)
 from mixhound.infrastructure.storage.owner import claim_owner
-from mixhound.memory.repository import DiagnosticsRepository, RunRepository, SessionRepository
+from mixhound.memory.repository import (
+    DiagnosticsRepository,
+    InvestigationRepository,
+    RunRepository,
+    SessionRepository,
+)
 from mixhound.models.responses import ProvidersOut
 from mixhound.services.audio import AudioAnalyzer, AudioMatcher
 from mixhound.services.discovery import DiscoveryExecutor
+from mixhound.services.investigations import InvestigationService
 from mixhound.services.pages import PageInspector
 from mixhound.services.ports import (
     AudioDecoder,
@@ -54,6 +71,7 @@ class Repositories:
     sessions: SessionRepository
     runs: RunRepository
     diagnostics: DiagnosticsRepository
+    investigations: InvestigationRepository
 
 
 @dataclass(frozen=True)
@@ -72,6 +90,7 @@ class Container:
     models: ModelFactory
     discovery: DiscoveryExecutor
     sessions: SessionService
+    investigations: InvestigationService
     runs: RunService
     providers: ProvidersOut
 
@@ -79,9 +98,13 @@ class Container:
 def open_repositories(settings: Settings) -> Repositories:
     """Create the repositories of the configured storage backend."""
     if settings.storage.backend == "memory":
-        return Repositories(MemorySessions(), MemoryRuns(), MemoryDiagnostics())
+        return Repositories(
+            MemorySessions(), MemoryRuns(), MemoryDiagnostics(), MemoryInvestigations()
+        )
     store = FileStore(settings.data_dir / "store")
-    return Repositories(FileSessions(store), FileRuns(store), FileDiagnostics(store))
+    return Repositories(
+        FileSessions(store), FileRuns(store), FileDiagnostics(store), FileInvestigations(store)
+    )
 
 
 def providers_status(settings: Settings, *, search: WebSearch | None, audio: bool) -> ProvidersOut:
@@ -172,6 +195,7 @@ async def open_container(settings: Settings) -> AsyncIterator[Container]:
         )
         agents = PydanticResearchAgents(models, Toolbox(pages, catalog, search, condenser))
         repositories = open_repositories(settings)
+        investigations = InvestigationService(repositories.investigations)
         catalog_sources = settings.deadwax.sources
         discovery = DiscoveryExecutor(
             Seeder(
@@ -209,7 +233,10 @@ async def open_container(settings: Settings) -> AsyncIterator[Container]:
             queue=queue,
             models=models,
             discovery=discovery,
-            sessions=SessionService(repositories.sessions, repositories.runs, PageInspector(pages)),
+            sessions=SessionService(
+                repositories.sessions, repositories.runs, PageInspector(pages), investigations
+            ),
+            investigations=investigations,
             runs=runs,
             providers=providers_status(settings, search=search, audio=audio is not None),
         )

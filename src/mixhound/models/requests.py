@@ -13,9 +13,16 @@ class SessionIn(BaseModel):
     """A new session; without settings it starts from the default settings."""
 
     name: str = Field(min_length=1)
+    investigation_id: UUID | None = None
     instructions: str = ""
     references: list[DiscoveryReference] = Field(default_factory=list)
     settings: DiscoverySettings | None = None
+
+
+class InvestigationIn(BaseModel):
+    """The title of a new investigation."""
+
+    title: str = Field(min_length=1)
 
 
 class SessionNameIn(BaseModel):
