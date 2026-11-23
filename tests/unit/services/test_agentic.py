@@ -10,7 +10,15 @@ from mixhound.services.agentic import (
     delegate_limits,
 )
 from mixhound.services.audio import AudioAnalyzer
-from mixhound.services.ports import CatalogRecording
+from mixhound.services.ports import (
+    CatalogEntity,
+    CatalogEntityFacts,
+    CatalogEntityType,
+    CatalogId,
+    CatalogRecording,
+    CatalogRelation,
+    CatalogSource,
+)
 from mixhound.services.research import ResearchError
 from mixhound.services.run_state import LlmUsage, RunCancelledError
 from tests.fakes import FakeCatalog, FakeDecoder, FakeFetch
@@ -209,3 +217,26 @@ async def test_complete_looks_up_skipped_references_only_for_audio() -> None:
     await space.complete()
     assert [call[1] for call in catalog.calls] == ["Low", "Codeine", "Swans"]
     assert set(space.preparation.facts) == {LOW.id, CODEINE.id, SWANS.id}
+
+
+async def test_workspace_publishes_graph_leads_and_sourced_path() -> None:
+    kind = CatalogEntityType.RECORDING
+    source = CatalogSource("listenbrainz", "https://listenbrainz.org")
+    reference = CatalogEntity(kind, "Words", artist="Low")
+    target = CatalogEntity(
+        kind, "Signal", (CatalogId("musicbrainz_recording", "signal"),), artist="Echo"
+    )
+    facts = CatalogEntityFacts(
+        reference,
+        (source,),
+        relations=(CatalogRelation("similar", target, "recording", (source,)),),
+    )
+    recording = CatalogRecording("Low", "Words", confirmed_by=("musicbrainz",), entity_facts=facts)
+    space, catalog, _ = workspace(catalog=FakeCatalog({("Low", "Words"): recording}))
+    report = await space.lookup_reference(LOW)
+    assert space.state.sparse
+    assert report.leads[0]["title"] == "Signal"
+    assert report.leads[0]["sources"] == (source,)
+    assert report.leads[0]["strategy"] == "traits"
+    assert await space.lookup_reference(LOW) is report
+    assert len(catalog.calls) == 1

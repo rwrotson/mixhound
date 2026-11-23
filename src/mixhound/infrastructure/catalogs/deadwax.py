@@ -32,6 +32,7 @@ from deadwax import (
 from mixhound.config import DeadwaxSettings
 from mixhound.services.ports import (
     CATALOG_SOURCES,
+    CatalogAttribute,
     CatalogCredit,
     CatalogEntity,
     CatalogEntityFacts,
@@ -46,6 +47,7 @@ from mixhound.services.ports import (
     CatalogSimilarity,
     CatalogSource,
     CatalogTag,
+    CatalogText,
     CatalogUnavailableError,
     DossierFact,
     LeadGroup,
@@ -87,6 +89,7 @@ ENTITY_FACETS = frozenset(
         Capability.RELATIONS,
         Capability.CREDITS,
         Capability.METRICS,
+        Capability.TEXTS,
     }
 )
 REFERENCE_FACETS = ENTITY_FACETS | {Capability.PREVIEWS}
@@ -116,6 +119,9 @@ CANDIDATE_RELATIONS = tuple(
 )
 RECORD_RELATIONS = (
     *CANDIDATE_RELATIONS,
+    RelationLimit(kind=RelationKind.REMIXED_BY, target=EntityType.RECORDING, per_source=3),
+    RelationLimit(kind=RelationKind.COVERED_BY, target=EntityType.RECORDING, per_source=3),
+    RelationLimit(kind=RelationKind.SAMPLED_BY, target=EntityType.RECORDING, per_source=5),
     RelationLimit(kind=RelationKind.COMPILATION, target=EntityType.RELEASE, per_source=3),
     RelationLimit(kind=RelationKind.ASSOCIATED, target=EntityType.ARTIST, per_source=6),
 )
@@ -131,6 +137,7 @@ ARTIST_RELATIONS = (
     RelationLimit(kind=RelationKind.PROJECT, target=EntityType.ARTIST, per_source=6),
     RelationLimit(kind=RelationKind.ASSOCIATED, target=EntityType.ARTIST, per_source=6),
     RelationLimit(kind=RelationKind.RELEASE, target=EntityType.RELEASE, per_source=8),
+    RelationLimit(kind=RelationKind.LABEL, target=EntityType.LABEL, per_source=3),
 )
 LABEL_RELATIONS = (
     RelationLimit(kind=RelationKind.PARENT_LABEL, target=EntityType.LABEL, per_source=3),
@@ -376,6 +383,28 @@ def _entity_facts(dossier: Dossier) -> CatalogEntityFacts | None:
         )
         sources = _sources(identity.name.sources)
 
+    primary = (
+        {"date": identity.date}
+        if isinstance(identity, RecordIdentity)
+        else {
+            "country": identity.country,
+            "begin": identity.begin,
+        }
+    )
+    attributes = []
+    for field, value in primary.items():
+        alternatives = next((d.values for d in identity.discrepancies if d.field == field), ())
+        for observed in alternatives or ((value,) if value is not None else ()):
+            if isinstance(observed.value, str):
+                parsed = observed.value if field == "country" else _year(observed.value)
+                if parsed is not None:
+                    attributes.append(
+                        CatalogAttribute(
+                            "country" if field == "country" else "year",
+                            parsed,
+                            _sources(observed.sources),
+                        )
+                    )
     return CatalogEntityFacts(
         entity=entity,
         sources=sources,
@@ -388,6 +417,11 @@ def _entity_facts(dossier: Dossier) -> CatalogEntityFacts | None:
             CatalogTag(t.name, t.kind.value, t.scope.value, _sources(t.sources), t.context_url)
             for t in dossier.tags
         ),
+        texts=tuple(
+            CatalogText(t.kind.value, t.scope.value, t.body[:TEXT_EXCERPT], _sources(t.sources))
+            for t in dossier.texts[:12]
+        ),
+        attributes=tuple(attributes),
         listeners=tuple(
             CatalogListeners(m.value, m.scope.value, _sources(m.sources))
             for m in dossier.metrics

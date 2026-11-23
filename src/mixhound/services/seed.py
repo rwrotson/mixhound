@@ -7,6 +7,7 @@ from mixhound.services.audio_features import AudioFeatures
 from mixhound.services.exclusions import Exclusions
 from mixhound.services.identity import canonical_name, normalize, recording_key
 from mixhound.services.ports import (
+    CatalogExplorer,
     CatalogLead,
     CatalogRecording,
     CatalogUnavailableError,
@@ -85,9 +86,17 @@ class ReferenceLookup:
 class Seeder:
     """Look up references in the catalog and measure preview audio."""
 
-    def __init__(self, catalog: TrackCatalog, audio: AudioAnalyzer | None) -> None:
+    def __init__(
+        self,
+        catalog: TrackCatalog,
+        audio: AudioAnalyzer | None,
+        explorer: CatalogExplorer | None = None,
+        sources: tuple[str, ...] = (),
+    ) -> None:
         self.catalog = catalog
         self.audio = audio
+        self.explorer = explorer
+        self.sources = sources
 
     async def _reference_audio(
         self, recording: CatalogRecording | None, facts: ReferenceFacts

@@ -1,6 +1,6 @@
 import asyncio
 import logging
-import math
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from uuid import UUID
 
@@ -12,6 +12,10 @@ from mixhound.services.budgets import DEPTH_BUDGETS
 from mixhound.services.context import StrategyShare, build_context
 from mixhound.services.evidence import research_result
 from mixhound.services.exclusions import Exclusions
+from mixhound.services.graph.expand import Expansion
+from mixhound.services.graph.rank import rank
+from mixhound.services.graph.traits import aggregate_traits, page_traits
+from mixhound.services.ports import CatalogLead, CatalogRecording, CatalogSource
 from mixhound.services.preparation import Preparation, ReferenceFacts, lead_artists
 from mixhound.services.research import ResearchError, ResearchSteps
 from mixhound.services.run_state import RunState
@@ -140,14 +144,25 @@ class AgenticWorkspace:
         self.verifier = services.verifier
         self.audio_matcher = services.audio_matcher
         self.steps = services.steps
-        self.pool = LeadPool(state.run.input, exclusions)
-        self.preparation = Preparation(pool=self.pool.leads)
+        self.exclusions = exclusions
+        self.preparation = Preparation()
+        references = seed_order(state.run.input)
+        positive = [ref for ref in references if ref.polarity == "positive"][:MAX_SEED_REFERENCES]
+        self.seed_ids = {ref.id for ref in positive}
+        self.expansion = Expansion(
+            self.seeder.explorer,
+            [*positive, *(ref for ref in references if ref.polarity == "negative")],
+            state.run.input.feedback,
+            self.seeder.sources,
+        )
+        self._legacy: list[tuple[DiscoveryReference, list[list[CatalogLead]]]] = []
         # Strategy answers kept for the server-side merge with the orchestrator's answer.
         self.delegated: dict[str, ResearchOutput] = {}
         self._reports: dict[UUID, ReferenceReport] = {}
         self._started: set[str] = set()
-        self._seeded = 0
         self._lookups = asyncio.Lock()
+        state.ingest_graph_page = self.ingest_page
+        state.ingest_graph_recording = self.ingest_recording
 
     @property
     def references(self) -> list[DiscoveryReference]:
@@ -158,13 +173,91 @@ class AgenticWorkspace:
         """A non-neutral reference of the run by its ID."""
         return next((item for item in self.references if str(item.id) == reference_id), None)
 
-    def _pool_share(self) -> int:
-        """How many leads one positive reference may add to the pool."""
+    def _refresh_pool(self) -> None:
+        graph = self.expansion.graph
+        aggregate_traits(graph)
+        pool = LeadPool(self.state.run.input, self.exclusions)
         size = DEPTH_BUDGETS[self.state.run.input.settings.depth].pool
-        positives = sum(item.polarity == "positive" for item in self.references)
-        return math.ceil(size / max(min(positives, MAX_SEED_REFERENCES), 1))
+        references = {str(ref.id): ref for ref in self.references}
+        lastfm = 0
+        ranked = rank(graph)
+        label_quota = (3 * size + 9) // 10
+        per_reference: dict[str, int] = {}
+        covered: set[str] = set()
+        orders = (
+            [lead for lead in ranked if lead.reference_id in references],
+            [lead for lead in ranked if lead.group in {"label_scene", "collaborators"}],
+            ranked,
+        )
+        for step, leads in enumerate(orders):
+            for lead in leads:
+                if len(pool.leads) >= size or (
+                    step == 1
+                    and sum(
+                        item.get("strategy") in {"label_scene", "collaborators"}
+                        for item in pool.leads
+                    )
+                    >= label_quota
+                ):
+                    break
+                if step == 0 and lead.reference_id in covered:
+                    continue
+                if lead.source == "lastfm" and lastfm >= size // 2:
+                    continue
+                if step and per_reference.get(lead.reference_id, 0) >= (
+                    (size + len(self.seed_ids) - 1) // max(1, len(self.seed_ids))
+                ):
+                    continue
+                ref = references[lead.reference_id]
+                entity = graph.nodes[lead.key].entity
+                item = CatalogLead(
+                    "musicbrainz_relations",
+                    entity.artist or entity.name,
+                    entity.name if entity.artist else None,
+                    lead.source,
+                    lead.path[-1][1],
+                    lead.url,
+                )
+                if pool.accept(ref, item):
+                    lastfm += lead.source == "lastfm"
+                    covered.add(lead.reference_id)
+                    per_reference[lead.reference_id] = per_reference.get(lead.reference_id, 0) + 1
+                    route = "→".join(graph.nodes[right].entity.name for _, _, right in lead.path)
+                    pool.leads[-1].update(
+                        score=lead.score,
+                        strategy=lead.group,
+                        path=lead.path,
+                        sources=lead.sources,
+                        via=f"{'label' if lead.group == 'label_scene' else lead.group}:{route}",
+                    )
+        self._add_legacy(pool, size)
+        self.preparation.pool[:] = pool.leads
+        self.preparation.sparse = self.state.sparse = graph.sparse
+        self.state.metrics.pool_size = len(pool.leads)
+        self.state.focus_names = lead_artists(pool.leads)
 
-    async def lookup_reference(self, reference: DiscoveryReference) -> ReferenceReport:
+    def _add_legacy(self, pool: LeadPool, size: int) -> None:
+        share = (size + len(self.seed_ids) - 1) // max(1, len(self.seed_ids))
+        for reference, items in self._legacy:
+            pool.interleave([(reference, items)], min(size, len(pool.leads) + share))
+
+    def ingest_page(self, url: str, text: str) -> None:
+        """Add confirmed text traits to the graph and refresh the current pool."""
+        if page_traits(self.expansion.graph, CatalogSource("web", url), text):
+            self._refresh_pool()
+
+    def ingest_recording(self, recording: CatalogRecording) -> None:
+        """Reuse richer catalog facts when an ordinary lookup knows a graph recording."""
+        if self.expansion.reuse(recording):
+            self._refresh_pool()
+
+    async def lookup_reference(
+        self,
+        reference: DiscoveryReference,
+        *,
+        deadline: float | None = None,
+        bootstrap: Callable[[DiscoveryReference], Awaitable[None]] | None = None,
+    ) -> ReferenceReport:
         """Look a reference up once; a positive one adds its share of leads to the pool."""
         async with self._lookups:
             known = self._reports.get(reference.id)
@@ -174,14 +267,41 @@ class AgenticWorkspace:
             found = await self.seeder.lookup(reference, catalog=not self.state.catalog_down)
             self.state.catalog_down = self.state.catalog_down or found.catalog_down
             self.preparation.facts[reference.id] = found.facts
-            leads: list[dict[str, object]] = []
-            if reference.polarity == "positive" and self._seeded < MAX_SEED_REFERENCES:
-                self._seeded += 1
-                size = DEPTH_BUDGETS[self.state.run.input.settings.depth].pool
-                limit = min(len(self.pool.leads) + self._pool_share(), size)
-                leads = self.pool.interleave([(reference, reference_leads(found.recording))], limit)
-            self.state.metrics.pool_size = len(self.pool.leads)
-            self.state.focus_names = lead_artists(self.pool.leads)
+            old = {(item.get("artist"), item.get("title")) for item in self.preparation.pool}
+            if reference.id in self.seed_ids or reference.polarity == "negative":
+                root = self.expansion.seed(reference, found.recording)
+                if root:
+                    self.expansion.graph.nodes[root].audio = found.facts.audio
+                    await self.expansion.expand(
+                        root,
+                        negative=reference.polarity == "negative",
+                        deadline=deadline
+                        if deadline is not None
+                        else asyncio.get_running_loop().time() + 20,
+                        check=self.state.check,
+                    )
+                if (
+                    reference.id in self.seed_ids
+                    and found.recording
+                    and not found.recording.entity_facts
+                ):
+                    self._legacy.append((reference, reference_leads(found.recording)))
+                if (
+                    reference.id in self.seed_ids
+                    and bootstrap
+                    and not (
+                        found.recording
+                        and found.recording.entity_facts
+                        and found.recording.entity_facts.texts
+                    )
+                ):
+                    await bootstrap(reference)
+            self._refresh_pool()
+            leads = [
+                item
+                for item in self.preparation.pool
+                if (item.get("artist"), item.get("title")) not in old
+            ]
             report = ReferenceReport(
                 reference,
                 found.facts,
@@ -213,6 +333,8 @@ class AgenticWorkspace:
         await self.verifier.confirm_sources(scratch, result)
         await self.audio_matcher.compare(scratch, result, self.preparation)
         state.catalog_down = scratch.catalog_down
+        for answer in scratch.recordings.values():
+            self.ingest_recording(answer)
         reports = []
         for track in result.results:
             recording = scratch.recordings.get(track.id)
@@ -245,7 +367,7 @@ class AgenticWorkspace:
             strategy,
             STRATEGIES[strategy],
             profile,
-            split_pool(self.pool.leads)[strategy],
+            split_pool(self.preparation.pool)[strategy],
             strategy_budget(run.input.settings.depth),
             len(STRATEGIES),
         )

@@ -81,6 +81,8 @@ class CatalogEntityType(StrEnum):
     MIX = "mix"
     BROADCAST = "broadcast"
     CHART = "chart"
+    CREDIT = "credit"
+    TAG = "tag"
 
 
 @dataclass(frozen=True)
@@ -165,6 +167,25 @@ class CatalogListeners:
 
 
 @dataclass(frozen=True)
+class CatalogText:
+    """An excerpt with the original scope and sources."""
+
+    kind: str
+    scope: str
+    body: str
+    sources: tuple[CatalogSource, ...]
+
+
+@dataclass(frozen=True)
+class CatalogAttribute:
+    """An alternative sourced value for an entity field."""
+
+    field: str
+    value: str | int
+    sources: tuple[CatalogSource, ...]
+
+
+@dataclass(frozen=True)
 class CatalogEntityFacts:
     """Structured evidence from a single catalog lookup."""
 
@@ -174,6 +195,8 @@ class CatalogEntityFacts:
     credits: tuple[CatalogCredit, ...] = ()
     tags: tuple[CatalogTag, ...] = ()
     listeners: tuple[CatalogListeners, ...] = ()
+    texts: tuple[CatalogText, ...] = ()
+    attributes: tuple[CatalogAttribute, ...] = ()
 
 
 @dataclass(frozen=True)

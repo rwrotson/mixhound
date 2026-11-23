@@ -8,7 +8,7 @@ from mixhound.models.domain import DiscoveryRun, DiscoveryTrack, SonicProfile
 from mixhound.services.budgets import DEPTH_BUDGETS, DepthBudget
 from mixhound.services.exclusions import Exclusions, metadata_key
 from mixhound.services.identity import canonical_name, normalize
-from mixhound.services.preparation import Preparation
+from mixhound.services.preparation import Preparation, compact_lead
 
 MAX_FEEDBACK_ITEMS = 40
 # The prompt names only the first excluded artists; record_candidate refuses the rest.
@@ -172,9 +172,12 @@ def build_context(
         "previous_profile": profile.model_dump(mode="json", exclude={"version"})
         if profile
         else None,
-        "candidate_pool": pool,
+        "candidate_pool": [compact_lead(item) if "score" in item else item for item in pool],
         "previous_recordings": len(exclusions.prior_keys),
     }
+    if preparation is not None and preparation.sparse:
+        payload["sparse"] = True
+        payload["catalog_hint"] = "Look for reviews and mixes around sparsely linked references."
     if share is not None:
         del payload["previous_profile"]
         payload["profile"] = profile.model_dump(mode="json") if profile else None

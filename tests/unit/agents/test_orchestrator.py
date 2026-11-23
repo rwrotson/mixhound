@@ -51,7 +51,7 @@ async def test_orchestrator_seeds_delegates_and_verifies_through_its_tools() -> 
     assert space.delegated == {"traits": DELEGATED}
     assert [agent_call.label for agent_call, _ in fake.calls] == ["traits"]
     assert state.answers["research"] == answer.model_dump_json()
-    assert state.counts["research"] == (0, 1)
+    assert state.counts["research"] == (2, 1)
 
 
 async def test_orchestrator_needs_web_search() -> None:

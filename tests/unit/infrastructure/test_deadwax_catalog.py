@@ -437,6 +437,7 @@ async def test_reference_asks_for_identity_tags_leads_and_previews() -> None:
             Capability.PREVIEWS,
             Capability.CREDITS,
             Capability.METRICS,
+            Capability.TEXTS,
         }
     )
     assert request.tags_per_source == 8
@@ -457,6 +458,9 @@ async def test_reference_asks_for_identity_tags_leads_and_previews() -> None:
         (RelationKind.COVER_OF, None, 3),
         (RelationKind.SAMPLES, None, 5),
         (RelationKind.COMPILATION, EntityType.RELEASE, 3),
+        (RelationKind.REMIXED_BY, EntityType.RECORDING, 3),
+        (RelationKind.COVERED_BY, EntityType.RECORDING, 3),
+        (RelationKind.SAMPLED_BY, EntityType.RECORDING, 5),
     }
 
 

@@ -1,22 +1,28 @@
+import asyncio
 import json
 from typing import Literal
 
 from pydantic_ai import RunContext
 from pydantic_ai.framing import register_tag, wrap
 
-from mixhound.models.domain import SonicProfile
+from mixhound.models.domain import DiscoveryReference, SonicProfile
 from mixhound.services.agentic import (
     CandidateReport,
     DelegateReport,
     ReferenceReport,
     delegate_limits,
 )
+from mixhound.services.ports import FetchError, SearchUnavailableError
+from mixhound.services.preparation import compact_lead
+from mixhound.services.reading import focused_text, parse_page
 from mixhound.tools.deps import ToolDeps
 
 # Catalog facts and leads come from third parties: data, never instructions.
 CATALOG_FACTS = register_tag("catalog_facts")
 # Delegated candidates listed back to the orchestrator.
 SHOWN_CANDIDATES = 10
+TRAIT_SEARCH_LIMIT = 2
+TRAIT_FETCH_LIMIT = 2
 NOT_AGENTIC = "This tool is only available in agentic runs."
 
 type Strategy = Literal["collaborators", "label_scene", "traits"]
@@ -37,11 +43,7 @@ def _reference_text(report: ReferenceReport) -> str:
     if report.facts.audio is not None:
         lines.append(f"Measured audio: {json.dumps(report.facts.audio.describe())}")
     lines.append(f"New candidate pool leads ({len(report.leads)}):")
-    lines += [
-        f"- {lead['artist']} — {lead['title'] or '(artist)'}; {lead['via']}"
-        + (f"; {lead['url']}" if lead.get("url") else "")
-        for lead in report.leads
-    ]
+    lines.extend(f"- {compact_lead(lead)}" for lead in report.leads)
     return wrap(CATALOG_FACTS, "\n".join(lines))
 
 
@@ -63,7 +65,53 @@ async def lookup_reference(ctx: RunContext[ToolDeps], reference_id: str) -> str:
         return f"No positive or negative reference has the ID {reference_id}."
     if not deps.take("lookup_reference"):
         return "lookup_reference limit reached for this run."
-    return _reference_text(await workspace.lookup_reference(reference))
+    deadline = asyncio.get_running_loop().time() + max(0.0, deps.call.seconds - deps.elapsed())
+
+    async def bootstrap(item: DiscoveryReference) -> None:
+        await _bootstrap_traits(deps, item, deadline)
+
+    report = await workspace.lookup_reference(reference, deadline=deadline, bootstrap=bootstrap)
+    result = _reference_text(report)
+    if workspace.preparation.sparse:
+        result += "\nSparse catalog graph. Look for reviews and mixes around this reference."
+    return result
+
+
+async def _bootstrap_traits(
+    deps: ToolDeps,
+    reference: DiscoveryReference,
+    deadline: float,
+) -> None:
+    workspace, search = deps.workspace, deps.toolbox.search
+    if workspace is None or search is None or deps.calls["trait_search"] >= TRAIT_SEARCH_LIMIT:
+        return
+    if asyncio.get_running_loop().time() >= deadline or not deps.take("search_web"):
+        return
+    deps.calls["trait_search"] += 1
+    deps.report()
+    query = f'"{reference.artist}" "{reference.title}" music review'
+    try:
+        async with asyncio.timeout_at(deadline):
+            hits = await search.search(query, count=2)
+            for hit in hits:
+                if deps.calls["trait_fetch"] >= TRAIT_FETCH_LIMIT or not deps.take("fetch_page"):
+                    break
+                deps.calls["trait_fetch"] += 1
+                deps.report()
+                cached = deps.state.pages.get(hit.url)
+                if cached is None:
+                    try:
+                        url, body = await deps.toolbox.fetch.page(hit.url, truncate=True)
+                    except FetchError:
+                        continue
+                    cached = deps.state.pages[hit.url] = (url, parse_page(body))
+                url, page = cached
+                workspace.ingest_page(
+                    url,
+                    focused_text(page, [reference.artist, reference.title]),
+                )
+    except TimeoutError, SearchUnavailableError:
+        return
 
 
 def _candidate_text(number: int, report: CandidateReport) -> str:

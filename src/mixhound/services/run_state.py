@@ -129,6 +129,9 @@ class RunState:
     pages: dict[str, tuple[str, PageText]] = field(default_factory=dict)
     # Artists of the candidate pool, whose paragraphs a shortened page keeps.
     focus_names: list[str] = field(default_factory=list)
+    sparse: bool = False
+    ingest_graph_page: Callable[[str, str], None] | None = None
+    ingest_graph_recording: Callable[[CatalogRecording], None] | None = None
     # Condensed page texts by URL and the shortened text they were condensed from.
     condensed: dict[tuple[str, str], str] = field(default_factory=dict)
     stage: str = "prepare"

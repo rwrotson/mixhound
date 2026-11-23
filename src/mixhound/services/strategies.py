@@ -24,6 +24,10 @@ def split_pool(pool: list[dict[str, object]]) -> dict[str, list[dict[str, object
     shares: dict[str, list[dict[str, object]]] = {name: [] for name in STRATEGIES}
     similar = 0
     for item in pool:
+        strategy = item.get("strategy")
+        if isinstance(strategy, str) and strategy in shares:
+            shares[strategy].append(item)
+            continue
         if str(item.get("via") or "").startswith("MusicBrainz"):
             shares["collaborators"].append(item)
             continue

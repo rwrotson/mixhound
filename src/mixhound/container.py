@@ -10,7 +10,7 @@ from mixhound.agents.condenser import PageCondenser
 from mixhound.agents.runner import PydanticResearchAgents
 from mixhound.config import SearchSettings, Settings
 from mixhound.infrastructure.cache import DiskCache, MemoryCache
-from mixhound.infrastructure.catalogs.deadwax import open_catalog
+from mixhound.infrastructure.catalogs.deadwax import DEFAULT_SOURCES, open_catalog
 from mixhound.infrastructure.ffmpeg import FfmpegDecoder
 from mixhound.infrastructure.http import FetchPolicy, PageFetcher, open_http_client
 from mixhound.infrastructure.llm.factory import ModelFactory
@@ -172,8 +172,14 @@ async def open_container(settings: Settings) -> AsyncIterator[Container]:
         )
         agents = PydanticResearchAgents(models, Toolbox(pages, catalog, search, condenser))
         repositories = open_repositories(settings)
+        catalog_sources = settings.deadwax.sources
         discovery = DiscoveryExecutor(
-            Seeder(catalog, audio),
+            Seeder(
+                catalog,
+                audio,
+                catalog,
+                DEFAULT_SOURCES if catalog_sources is None else tuple(catalog_sources),
+            ),
             verifier,
             AudioMatcher(audio),
             ResearchSteps(agents, verifier, skills),

@@ -27,4 +27,6 @@ async def describe_recording(
     if recording is None:
         return f"No catalog knows {artist} — {title}."
     deps.described.append((artist, title, version))
+    if deps.state.ingest_graph_recording is not None:
+        deps.state.ingest_graph_recording(recording)
     return describe(recording)

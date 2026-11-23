@@ -37,6 +37,9 @@ def record_candidate(ctx: RunContext[ToolDeps], candidate: ResearchCandidate) ->
     deps.report()
     reply = f"Noted #{len(deps.notes)} ({len(deps.notes)} noted)."
     artists = [note.artist for note in deps.notes.values()]
-    if may_finish(artists, deps.call.target, deps.searches, deps.call.min_searches):
+    minimum = deps.call.min_searches
+    if deps.state.sparse:
+        minimum += min(6, (minimum + 2) // 3)
+    if may_finish(artists, deps.call.target, deps.searches, minimum):
         reply += FINISH_HINT
     return reply

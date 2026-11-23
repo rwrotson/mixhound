@@ -85,6 +85,8 @@ async def fetch_page(ctx: RunContext[ToolDeps], url: str, focus: list[str] | Non
     final_url, page = cached
     names = _focus_names(deps, focus)
     text = focused_text(page, names)
+    if deps.state.ingest_graph_page is not None:
+        deps.state.ingest_graph_page(final_url, text)
     condenser = deps.toolbox.condenser
     # Only researching calls: the helpers read few pages and need them as they are.
     if deps.call.notes and condenser is not None and len(text) > condenser.threshold:
