@@ -55,6 +55,7 @@ from mixhound.infrastructure.llm.claude_code.request import (
     system_prompt,
     text_value,
 )
+from mixhound.services.run_trace import observe
 
 _OBJECT = TypeAdapter(dict[str, JsonValue])
 _OBJECTS = TypeAdapter(list[dict[str, JsonValue]])
@@ -377,6 +378,7 @@ class _SDKStream(httpx2.AsyncByteStream):
         )
 
     def _result(self, message: ResultMessage) -> None:
+        observe("claude.result", event=message)
         if self.replay_waiting:
             if message.num_turns != 0:
                 raise UnexpectedModelBehavior(
@@ -399,6 +401,7 @@ class _SDKStream(httpx2.AsyncByteStream):
             raise UserError("Claude subscription login is required: " + json.dumps(data))
 
     def _rate_limit(self, message: RateLimitEvent) -> None:
+        observe("claude.rate_limit", event=message)
         info = message.rate_limit_info
         # Do not abort here: the following terminal SDK error can carry the
         # actual provider failure, request ID, and additional diagnostics.
@@ -415,6 +418,9 @@ class _SDKStream(httpx2.AsyncByteStream):
                 raise UnexpectedModelBehavior("SDK generated during zero-turn history replay.")
             await self._event(_OBJECT.validate_python(message.event, strict=True))
         elif isinstance(message, SystemMessage) and message.subtype == "init":
+            observe(
+                "claude.init", data={key: message.data.get(key) for key in ("model", "version")}
+            )
             self._check_init(_OBJECT.validate_python(message.data, strict=True))
         elif isinstance(message, RateLimitEvent):
             self._rate_limit(message)
@@ -427,6 +433,7 @@ class _SDKStream(httpx2.AsyncByteStream):
             composed: dict[str, JsonValue] = {**frame, "client_composed": True}
             self.replay_waiting = composed.get("shouldQuery") is False
             self.replay_acknowledged.clear()
+            observe("claude.input", frame=composed)
             yield composed
             if self.replay_waiting:
                 await self.replay_acknowledged.wait()
@@ -507,6 +514,13 @@ class _SDKStream(httpx2.AsyncByteStream):
         raise error
 
     async def _run(self) -> None:
+        observe(
+            "claude.request",
+            system_prompt=self.options.system_prompt,
+            model=self.model,
+            fallback_model=self.options.fallback_model,
+            upstream_http_metadata_available=False,
+        )
         incoming: asyncio.Queue[Message | Exception | None] = asyncio.Queue()
         reader = asyncio.create_task(self._read_query(incoming))
         try:

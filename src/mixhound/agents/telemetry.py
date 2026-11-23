@@ -2,7 +2,17 @@ from collections.abc import Sequence
 
 import structlog
 from pydantic_ai import ModelRequestContext, RunContext
-from pydantic_ai.capabilities import Hooks
+from pydantic_ai.capabilities import (
+    Hooks,
+    RawToolArgs,
+    ValidatedToolArgs,
+    WrapModelRequestHandler,
+    WrapOutputValidateHandler,
+    WrapperCapability,
+    WrapToolExecuteHandler,
+    WrapToolValidateHandler,
+)
+from pydantic_ai.capabilities.abstract import RawOutput
 from pydantic_ai.messages import (
     ModelMessage,
     ModelRequest,
@@ -10,9 +20,14 @@ from pydantic_ai.messages import (
     TextPart,
     ToolCallPart,
 )
+from pydantic_ai.models import Model, ModelRequestParameters
+from pydantic_ai.models.wrapper import WrapperModel
+from pydantic_ai.settings import ModelSettings
 from pydantic_ai.usage import RunUsage
 
+from mixhound.services.cache import fingerprint
 from mixhound.services.run_state import LlmUsage
+from mixhound.services.run_trace import observe, operation, tracing_active
 from mixhound.tools.deps import ToolDeps
 
 log = structlog.get_logger("mixhound.llm")
@@ -89,12 +104,116 @@ async def _after_tool(
     return result
 
 
-def telemetry() -> Hooks[ToolDeps]:
+async def _model(
+    ctx: RunContext[ToolDeps],
+    *,
+    request_context: ModelRequestContext,
+    handler: WrapModelRequestHandler,
+) -> ModelResponse:
+    with operation(
+        "model",
+        step=ctx.run_step,
+        model=request_context.model.model_id,
+        instruction_hash=fingerprint(ctx.deps.call.instructions),
+    ):
+        response = await handler(request_context)
+        observe("model.response", response=response)
+        return response
+
+
+class _TraceModel(WrapperModel):
+    async def request(
+        self,
+        messages: list[ModelMessage],
+        model_settings: ModelSettings | None,
+        model_request_parameters: ModelRequestParameters,
+    ) -> ModelResponse:
+        # PydanticAI applies its history and request processors inside the lifecycle hook.
+        params = model_request_parameters
+        observe(
+            "model.input",
+            model=self.wrapped.model_id,
+            messages=messages,
+            settings=model_settings,
+            instructions=params.instruction_parts,
+            tools=params.function_tools,
+            output_tools=params.output_tools,
+            output_object=params.output_object,
+            output_mode=params.output_mode,
+            thinking=params.thinking,
+        )
+        return await super().request(messages, model_settings, params)
+
+
+class _TraceCapability(WrapperCapability[ToolDeps]):
+    def get_wrapper_model(self, model: Model) -> Model | None:
+        """Observe messages at the prepared model boundary."""
+        return _TraceModel(model) if tracing_active() else None
+
+
+async def _tool(
+    ctx: RunContext[ToolDeps],
+    *,
+    call: ToolCallPart,
+    args: ValidatedToolArgs,
+    handler: WrapToolExecuteHandler,
+    **_: object,
+) -> object:
+    with operation(
+        "tool",
+        tool=call.tool_name,
+        call_id=call.tool_call_id,
+        step=ctx.run_step,
+        arguments=call.args,
+        validated=args,
+    ):
+        result: object = await handler(args)
+        observe("tool.result", result=result)
+        return result
+
+
+async def _validate_tool(
+    ctx: RunContext[ToolDeps],
+    *,
+    call: ToolCallPart,
+    args: RawToolArgs,
+    handler: WrapToolValidateHandler,
+    **_: object,
+) -> ValidatedToolArgs:
+    with operation(
+        "tool.validation",
+        tool=call.tool_name,
+        call_id=call.tool_call_id,
+        step=ctx.run_step,
+        arguments=args,
+    ):
+        return await handler(args)
+
+
+async def _validate_output(
+    ctx: RunContext[ToolDeps],
+    *,
+    output: RawOutput,
+    handler: WrapOutputValidateHandler,
+    **_: object,
+) -> object:
+    with operation("output.validation", step=ctx.run_step):
+        result: object = await handler(output)
+        return result
+
+
+def telemetry() -> WrapperCapability[ToolDeps]:
     """Hooks that log each model request's start, tokens and history size, and tool results."""
-    return Hooks(
-        before_model_request=_before_request,
-        after_model_request=_after_request,
-        after_tool_execute=_after_tool,
+    return _TraceCapability(
+        wrapped=Hooks(
+            before_model_request=_before_request,
+            after_model_request=_after_request,
+            after_tool_execute=_after_tool,
+            model_request=_model,
+            tool_execute=_tool,
+            tool_validate=_validate_tool,
+            output_validate=_validate_output,
+        )
     )
 
 

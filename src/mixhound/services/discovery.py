@@ -30,6 +30,7 @@ from mixhound.services.exclusions import Exclusions
 from mixhound.services.listening import missing_links
 from mixhound.services.research import ResearchError, ResearchSteps
 from mixhound.services.run_state import RESEARCH_STAGE, RunCancelledError, RunState
+from mixhound.services.run_trace import observe
 from mixhound.services.salvage import SALVAGE_SOURCE, partial_message, salvaged_output
 from mixhound.services.seed import Seeder
 from mixhound.services.strategies import STRATEGIES
@@ -131,6 +132,7 @@ class DiscoveryExecutor:
         """Screen, verify and publish a research answer."""
         run = state.run
         result = state.salvage = research_result(output, run.input)
+        observe("candidate.initial", research=output, result=result)
         state.metrics.candidates = len(result.results) + len(result.unverified_leads)
         state.metrics.sonic_evidence = sum(
             has_sonic_evidence(track) for track in result.results + result.unverified_leads
@@ -188,7 +190,9 @@ class DiscoveryExecutor:
                 web_finds(state, tracks),
                 self.scoring,
             )
-            state.rejections += publish_result(result, run_input, state.confirmed, exclusions)
+            rejections = publish_result(result, run_input, state.confirmed, exclusions)
+            state.rejections += rejections
+            observe("candidate.publication", result=result, rejections=rejections)
             state.web_discoveries = sum(track.id in web_only for track in result.results)
 
 
@@ -296,6 +300,7 @@ def _finish(state: RunState) -> dict[str, object]:
 
 def _record_failure(state: RunState, error: BaseException) -> None:
     """Record on the run how it ended early: cancelled, or failed with a code and detail."""
+    observe("run.error", stage=state.stage, error=type(error).__name__, detail=str(error))
     status: Literal["failed", "cancelled"]
     code: str | None
     if isinstance(error, RunCancelledError | asyncio.CancelledError) or (

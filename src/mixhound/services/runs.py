@@ -1,7 +1,7 @@
 import asyncio
 import copy
 import logging
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from typing import Protocol
 from uuid import UUID
 
@@ -31,6 +31,7 @@ from mixhound.services.ports import RunQueue
 from mixhound.services.research_reuse import reference_keys, research_intent
 from mixhound.services.run_events import RunEvents
 from mixhound.services.run_state import RunState
+from mixhound.services.run_trace import RunTrace, observe, trace_scope
 from mixhound.services.sessions import require_run, require_session
 
 log = logging.getLogger(__name__)
@@ -76,6 +77,9 @@ class RunService:
         graphs: InvestigationGraphs | None = None,
         research: InvestigationResearchRepository | None = None,
         owner: bool = True,
+        trace_factory: Callable[[str], RunTrace] | None = None,
+        release: str | None = None,
+        default_model: str | None = None,
         follow_seconds: float = FOLLOW_SECONDS,
     ) -> None:
         self.sessions = sessions
@@ -91,6 +95,10 @@ class RunService:
         self.owner = owner
         self.follow_seconds = follow_seconds
         self.closing = False
+        self.trace_factory = trace_factory
+        self.release = release
+        self.default_model = default_model
+        self.traces: dict[UUID, RunTrace] = {}
         # Serialises run creation, cancellation and shutdown with the start of a queued run.
         self.lock = asyncio.Lock()
         self.active: dict[UUID, RunState] = {}
@@ -150,8 +158,23 @@ class RunService:
             except BaseException:
                 await self.queue.cancel(run.id)
                 raise
+            self._queue_trace(run, position)
             self.events.emit(run, position)
             return run
+
+    def _queue_trace(self, run: DiscoveryRun, position: int) -> None:
+        if self.trace_factory is not None:
+            trace = self.traces[run.id] = self.trace_factory(str(run.id))
+            trace.record(
+                "run.queued",
+                {
+                    "input": run.input,
+                    "session_id": run.session_id,
+                    "position": position,
+                    "model": run.input.settings.model or self.default_model,
+                    "release": self.release,
+                },
+            )
 
     async def get(self, run_id: UUID) -> DiscoveryRun:
         """Return one run."""
@@ -173,12 +196,15 @@ class RunService:
             if run_id in self.active:
                 # The executor records the cancellation and the job stores it.
                 self.cancelled.add(run_id)
+                if trace := self.traces.get(run_id):
+                    trace.record("run.cancel_requested", {})
                 await self.queue.cancel(run_id)
                 return run
             if not await self.queue.cancel(run_id):
                 raise RunNotActiveError("Run is not active")
             run.status, run.finished_at = "cancelled", now_utc()
-            await self._store(run)
+            saved = await self._store(run)
+            self._close_trace(run, saved)
             return run
 
     async def follow(self, run_id: UUID) -> AsyncIterator[RunStatusEvent | RunProgress]:
@@ -248,9 +274,15 @@ class RunService:
         state = RunState(run, cancelled=lambda: run_id in self.cancelled)
         self.active[run_id] = state
         try:
-            diagnostic = await self._run(state)
-            # A cancellation arriving now must not leave the run stored as running.
-            await asyncio.shield(self._finish(state, diagnostic))
+            with trace_scope(self.traces.get(run_id)):
+                diagnostic = await self._run(state)
+                # Keep archive and run finalization together during shutdown.
+                finish = asyncio.create_task(self._finish(state, diagnostic))
+                try:
+                    await asyncio.shield(finish)
+                except asyncio.CancelledError:
+                    await asyncio.shield(finish)
+                    raise
         finally:
             self.active.pop(run_id, None)
             self.cancelled.discard(run_id)
@@ -262,6 +294,7 @@ class RunService:
             run.status = "running"
             await self.runs.save(run)
             self.events.emit(run)
+            observe("run.running", status=run.status)
             session = await require_session(self.sessions, run.session_id)
             history = await run_history(self.sessions, self.runs, run)
             state.investigation_id = session.investigation_id
@@ -273,6 +306,13 @@ class RunService:
                     )
                 except Exception:
                     log.exception("investigation_graph_read_failed run=%s", run.id)
+            observe(
+                "run.context",
+                history=history,
+                prior_research=state.prior_research,
+                investigation_id=state.investigation_id,
+                graph=state.investigation_graph,
+            )
         except asyncio.CancelledError:
             run.status, run.finished_at = "cancelled", now_utc()
             return {}
@@ -327,6 +367,7 @@ class RunService:
         try:
             await self.research.write(project, record)
         except Exception:
+            observe("run.research_write_failed")
             log.exception("investigation_research_write_failed run=%s", run.id)
 
     async def _finish(self, state: RunState, diagnostic: dict[str, object]) -> None:
@@ -336,6 +377,7 @@ class RunService:
             try:
                 await self.diagnostics.write(run.id, diagnostic)
             except Exception:
+                observe("run.diagnostic_write_failed")
                 log.exception("run_diagnostic_write_failed run=%s", run.id)
         saved = await self._store(run)
         if saved:
@@ -344,12 +386,28 @@ class RunService:
             try:
                 await self.graphs.save(state.investigation_id, run, state.observed_graph)
             except Exception:
+                observe("run.graph_write_failed")
                 log.exception("investigation_graph_write_failed run=%s", run.id)
+        self._close_trace(run, saved)
+
+    def _close_trace(self, run: DiscoveryRun, saved: bool) -> None:
+        if trace := self.traces.pop(run.id, None):
+            trace.record("run.output", {"run": run})
+            trace.record(
+                "run.finished",
+                {
+                    "status": run.status,
+                    "failure_code": run.failure_code,
+                    "stored": saved,
+                    "lost": trace.lost,
+                },
+            )
 
     async def _interrupt(self, run: DiscoveryRun) -> None:
         """Mark a run failed as interrupted."""
         run.status, run.failure_code, run.finished_at = "failed", "interrupted", now_utc()
-        await self._store(run)
+        saved = await self._store(run)
+        self._close_trace(run, saved)
 
     async def _store(self, run: DiscoveryRun) -> bool:
         """Save the run and report its status, even when saving fails."""

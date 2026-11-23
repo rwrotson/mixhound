@@ -11,6 +11,7 @@ from mixhound.services.cache import DAY, CacheCodec, CacheSpace, remember
 from mixhound.services.ports import AUDIO, AudioDecoder, Cache, FetchError, PageFetch, Samples
 from mixhound.services.preparation import Preparation
 from mixhound.services.run_state import RunState, bounded
+from mixhound.services.run_trace import observe
 
 log = logging.getLogger(__name__)
 
@@ -168,6 +169,7 @@ class AudioMatcher:
             if facts.audio is not None and reference_id in polarity
         ]
         references += marked_audio(state.run.input.feedback)
+        observe("audio.references", references=references)
         if not any(item.polarity == "positive" for item in references):
             return
         audio = self.audio
@@ -175,6 +177,7 @@ class AudioMatcher:
         async def compare(track: DiscoveryTrack) -> None:
             state.check()
             found, origin = await self._clip_features(audio, state, track)
+            observe("candidate.audio", candidate=track.id, features=found, source=origin)
             if found is None:
                 return
             track.audio_features = asdict(found)

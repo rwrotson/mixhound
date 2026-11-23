@@ -31,3 +31,43 @@ echo 'MIXHOUND_SEARCH__SEARXNG_URL=http://localhost:8888' >> .env
 SearXNG sends queries to its upstream engines from your IP and spaces them using `MIXHOUND_SEARCH__SEARXNG_MIN_INTERVAL`.
 
 Discovery reuses past research and search results within the session's investigation. Public catalog data and page checks can also be shared between investigations. Set `"refresh": true` when creating a run to redo the research it needs and fetch fresh answers for the sources it visits.
+
+## Run observability
+
+File-backed discovery records a local trace in `data/observability/runs.sqlite3`.
+It contains model inputs and outputs, tool calls, stage timings, and evidence used
+to accept or reject candidates. Keep the archive and any exports private. Known
+provider credentials and sensitive fields are redacted before persistence, and
+affected events carry a `redacted` flag. A run can succeed with an incomplete
+archive. Gaps in event sequence and the archive index show missing observations.
+
+```bash
+uv run mixhound-trace list --status failed
+uv run mixhound-trace show RUN_ID --match candidate.score
+uv run mixhound-trace compare FIRST_RUN_ID SECOND_RUN_ID
+uv run mixhound-trace export RUN_ID > run.jsonl
+uv run mixhound-trace pin RUN_ID
+uv run mixhound-trace unpin RUN_ID
+```
+
+Set `MIXHOUND_OBSERVABILITY__VIEWER_TOKEN` in `.env` for the read-only local
+browser interface. Open `http://127.0.0.1:8010` and sign in as `mixhound` with
+that password. The Compose service mounts the existing data volume read-only.
+
+```bash
+docker compose --profile observability up --build mixhound trace-viewer
+```
+
+For runs stored directly on your machine, start the viewer with
+`uv run uvicorn mixhound.main:create_trace_viewer --factory --host 127.0.0.1 --port 8010`.
+For Docker runs, use `docker compose exec mixhound mixhound-trace list` or execute
+other CLI commands in the same container.
+
+Completed archive records expire after 90 days unless pinned. The worker prunes
+expired records on startup and after a run finishes. A compressed event budget
+of 128 MiB per run bounds storage. Set
+`MIXHOUND_OBSERVABILITY__RELEASE` to the build revision for reliable comparisons
+across releases. Optionally set `MIXHOUND_OBSERVABILITY__OTLP_ENDPOINT` to a
+collector's full HTTP URL, for example `http://localhost:4318/v1/traces`.
+OTLP sends timings, operation types, correlation IDs, and outcome codes. Model
+content stays in the local archive. Older runs retain their available summary.

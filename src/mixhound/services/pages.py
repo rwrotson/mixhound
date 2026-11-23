@@ -14,6 +14,7 @@ from mixhound.services.identity import (
     version_tokens,
 )
 from mixhound.services.ports import FetchError, PageFetch
+from mixhound.services.run_trace import observe
 from mixhound.services.urls import host_matches, service_for
 
 log = logging.getLogger(__name__)
@@ -231,6 +232,7 @@ class PageInspector:
     ) -> bool:
         """Check public page content independently of the researcher's assertions."""
         candidates, text = await self.identity(url)
+        observe("page.verification_input", url=url, identities=candidates, text=text)
         if any(
             identity_matches(
                 found_artist,

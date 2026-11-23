@@ -15,6 +15,7 @@ from mixhound.models.domain import (
     FeedbackEvent,
 )
 from mixhound.models.state import RunProgress, RunStatusEvent
+from mixhound.services.run_trace import RunTrace, TraceEvent
 from mixhound.services.runs import (
     InvalidResearchInputError,
     RunNotActiveError,
@@ -56,6 +57,13 @@ async def stored(harness: Harness, run_id: UUID) -> DiscoveryRun:
 
 async def test_run_is_queued_executed_and_stored() -> None:
     harness = Harness()
+    recorded: list[TraceEvent] = []
+
+    def submit(event: TraceEvent) -> bool:
+        recorded.append(event)
+        return True
+
+    harness.service.trace_factory = lambda run_id: RunTrace(run_id, submit, "trace")
     session = await harness.session()
 
     run = await harness.service.create(session.id, " Find more ", [positive()], DiscoverySettings())
@@ -74,6 +82,22 @@ async def test_run_is_queued_executed_and_stored() -> None:
     }
     assert harness.executor.calls == [(run.id, 0)]
     assert run.id not in harness.service.active
+    assert [item.kind for item in recorded] == [
+        "run.queued",
+        "run.running",
+        "run.context",
+        "stage.start",
+        "stage.end",
+        "run.output",
+        "run.finished",
+    ]
+    assert recorded[-1].data == {
+        "status": "completed",
+        "failure_code": None,
+        "stored": True,
+        "lost": 0,
+    }
+    assert run.id not in harness.service.traces
 
 
 async def test_refinement_snapshots_feedback_and_drops_neutral_references() -> None:

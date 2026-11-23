@@ -2,9 +2,11 @@ import os
 from collections.abc import AsyncIterator
 from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass
+from importlib.metadata import version
 
 import httpx
 import structlog
+from pydantic import SecretStr
 
 from mixhound.agents.condenser import PageCondenser
 from mixhound.agents.runner import PydanticResearchAgents
@@ -40,6 +42,8 @@ from mixhound.infrastructure.storage.memory import (
     MemorySessions,
 )
 from mixhound.infrastructure.storage.owner import claim_owner
+from mixhound.infrastructure.storage.trace import TraceArchive, database_path
+from mixhound.infrastructure.trace_export import TraceExporter
 from mixhound.memory.repository import (
     DiagnosticsRepository,
     InvestigationGraphRepository,
@@ -179,10 +183,33 @@ async def _open_search(
     return CachedSearch(search, cache, private=True)
 
 
+def _trace_secrets(settings: Settings) -> tuple[str, ...]:
+    secrets = tuple(
+        value.get_secret_value()
+        for group in (settings.llm, settings.deadwax, settings.search, settings.observability)
+        for value in vars(group).values()
+        if isinstance(value, SecretStr)
+    )
+    secrets += tuple(
+        value
+        for key, value in os.environ.items()
+        if key
+        in {
+            "ANTHROPIC_API_KEY",
+            "ANTHROPIC_AUTH_TOKEN",
+            "OPENAI_API_KEY",
+            "OPENROUTER_API_KEY",
+            "CLAUDE_CODE_OAUTH_TOKEN",
+        }
+    )
+    return secrets
+
+
 @asynccontextmanager
 async def open_container(settings: Settings) -> AsyncIterator[Container]:
     """Create application resources and release them on exit."""
-    setup_logging(settings.log)
+    secrets = _trace_secrets(settings)
+    setup_logging(settings.log, secrets=secrets)
     log = structlog.get_logger("mixhound")
     async with AsyncExitStack() as stack:
         skills = load_catalog(settings.skills_dir)
@@ -232,6 +259,20 @@ async def open_container(settings: Settings) -> AsyncIterator[Container]:
             ResearchSteps(agents, verifier, skills),
             scoring=settings.scoring,
         )
+        telemetry = settings.observability
+        archive = None
+        if owner and telemetry.enabled and settings.storage.backend == "files":
+            export = None
+            if telemetry.otlp_endpoint:
+                otlp_client = await stack.enter_async_context(httpx.AsyncClient())
+                exporter = TraceExporter(telemetry.otlp_endpoint, otlp_client)
+                await stack.enter_async_context(exporter.open())
+                export = exporter.observe
+            archive = await stack.enter_async_context(
+                TraceArchive(
+                    database_path(settings.data_dir), secrets, telemetry.retention_days, export
+                ).open()
+            )
         runs = RunService(
             repositories.sessions,
             repositories.runs,
@@ -243,6 +284,9 @@ async def open_container(settings: Settings) -> AsyncIterator[Container]:
             graphs=InvestigationGraphs(repositories.graphs),
             research=repositories.research,
             owner=owner,
+            trace_factory=archive.new if archive is not None else None,
+            release=telemetry.release or version("mixhound"),
+            default_model=settings.llm.model,
         )
         stack.push_async_callback(runs.shutdown)
         if owner:

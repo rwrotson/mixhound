@@ -23,6 +23,7 @@ from mixhound.services.graph.snapshot import GraphSnapshot
 from mixhound.services.links import playable_link
 from mixhound.services.ports import CatalogRecording
 from mixhound.services.reading import PageText
+from mixhound.services.run_trace import observe, operation
 
 CONCURRENCY = 4
 # The page condenser's calls, many per run, add up under this one label.
@@ -172,6 +173,7 @@ class RunState:
 
     def stop_early(self, code: str, source: str) -> None:
         """Mark the run partial: `code` cut its research off and `source` stands in for it."""
+        observe("research.cutoff", code=code, source=source)
         self.run.partial = True
         self.detail = code
         if self.stopped is None:
@@ -184,6 +186,7 @@ class RunState:
 
     def trust(self, track: DiscoveryTrack, url: str) -> None:
         """Mark a result confirmed and a URL as establishing its identity."""
+        observe("candidate.confirmed", candidate=track.id, url=url)
         self.confirmed.add(track.id)
         self.trusted_urls.setdefault(track.id, set()).add(url)
 
@@ -196,7 +199,8 @@ class RunState:
         if name == RESEARCH_STAGE and self.research_started is None:
             self.research_started = started
         try:
-            yield
+            with operation("stage", name=name):
+                yield
         finally:
             stages = self.metrics.stages
             stages[name] = round(stages.get(name, 0.0) + time.monotonic() - started, 2)
@@ -266,11 +270,13 @@ class RunState:
 
     def reused(self, kind: str) -> None:
         """Count reused work without attributing model usage to this run."""
+        observe("cache.hit", namespace=kind)
         self.metrics.cache_hits += 1
         self.reuse_counts[kind] += 1
 
     def record_stage(self, name: str, output: ResearchOutput, *, complete: bool) -> None:
         """Keep a stage result for future investigation runs."""
+        observe("research.output", name=name, complete=complete, output=output)
         if self.investigation_id is not None:
             self.research_stages[name] = ResearchStage(
                 name=name, complete=complete, output=output.model_copy(deep=True)

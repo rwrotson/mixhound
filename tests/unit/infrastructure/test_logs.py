@@ -198,3 +198,14 @@ def test_library_records_reach_configured_handlers(
     event = json.loads(capsys.readouterr().err)
     assert event["event"] == "from library"
     assert event["logger"] == "mixhound.services.example"
+
+
+def test_known_credentials_are_redacted_in_console_and_file(
+    tmp_path: Path, clean_root_logger: logging.Logger, capsys: pytest.CaptureFixture[str]
+) -> None:
+    credential = 'fixture"credential'
+    setup_logging(LogSettings(dir=tmp_path, format="json"), secrets=(credential,))
+    clean_root_logger.warning("provider failed: %s token=fixture-token", credential)
+    console = json.loads(capsys.readouterr().err)
+    file = json.loads((tmp_path / "mixhound.log").read_text())
+    assert console["event"] == file["event"] == "provider failed: [redacted] [redacted]"

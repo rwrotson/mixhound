@@ -12,6 +12,7 @@ from pydantic_ai.settings import ModelSettings, ThinkingEffort
 from mixhound.config import LlmSettings
 from mixhound.infrastructure.llm.claude_code import ClaudeCodeModel, ClaudeCodeOptions
 from mixhound.infrastructure.llm.claude_code.transport import default_options
+from mixhound.services.run_trace import observe
 
 CLAUDE_CODE = "claude-code:"
 OPENROUTER = "openrouter:"
@@ -40,7 +41,8 @@ def _falls_back(error: Exception) -> bool:
     """FallbackModel's default rule, logged: an API failure or a request past its deadline."""
     if not isinstance(error, ModelAPIError):
         return False
-    log.warning("llm_request_retried", model=error.model_name, error=str(error)[:300])
+    observe("model.fallback", model=error.model_name, error=type(error).__name__, detail=str(error))
+    log.warning("llm_request_retried", model=error.model_name, error=type(error).__name__)
     return True
 
 

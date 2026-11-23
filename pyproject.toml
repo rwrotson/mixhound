@@ -30,6 +30,7 @@ dependencies = [
 
 [project.scripts]
 mixhound = "mixhound.main:serve"
+mixhound-trace = "mixhound.trace_cli:trace_cli"
 
 [dependency-groups]
 dev = [

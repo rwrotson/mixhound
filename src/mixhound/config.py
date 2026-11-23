@@ -192,6 +192,18 @@ class CacheSettings(BaseModel):
     enabled: bool = Field(default=True, description="Cache reusable tool results on disk")
 
 
+class ObservabilitySettings(BaseModel):
+    """Local run capture and its operator interface."""
+
+    enabled: bool = Field(default=True, description="Capture new file-backed discovery runs")
+    retention_days: int = Field(default=90, ge=1, description="Days to keep unpinned run traces")
+    release: str | None = Field(default=None, description="Build revision recorded on run traces")
+    viewer_token: SecretStr | None = Field(
+        default=None, description="Password for the trace viewer"
+    )
+    otlp_endpoint: str | None = Field(default=None, description="Optional OTLP HTTP traces URL")
+
+
 class Settings(BaseSettings):
     """Load application settings from MIXHOUND_* variables and .env."""
 
@@ -210,6 +222,7 @@ class Settings(BaseSettings):
         default=PACKAGED_SKILLS_DIR,
         description="Directory of agent skills; defaults to the skills shipped with the package",
     )
+    observability: ObservabilitySettings = Field(default_factory=ObservabilitySettings)
     log: LogSettings = Field(default_factory=LogSettings)
     api: ApiSettings = Field(default_factory=ApiSettings)
     http: HttpSettings = Field(default_factory=HttpSettings)

@@ -15,6 +15,7 @@ import structlog
 
 from mixhound.config import HttpSettings
 from mixhound.services.ports import HTML, JSON, PAGE_BYTES, Accept, FetchError
+from mixhound.services.run_trace import observe
 
 log = structlog.get_logger(__name__)
 
@@ -182,6 +183,9 @@ class PageFetcher:
                 if attempt >= self.policy.max_retries or not self.policy.retries(error):
                     raise
                 delay = self.policy.delay(attempt, error.retry_after)
+                observe(
+                    "http.retry", url=url, attempt=attempt + 1, status=error.status, delay=delay
+                )
                 log.info(
                     "url_fetch_retry",
                     host=urlsplit(url).hostname,

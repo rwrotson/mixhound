@@ -15,6 +15,7 @@ from mixhound.services.ports import Cache
 from mixhound.services.reading import PageText, digest_text, verified_digest
 from mixhound.services.research import AgentCall
 from mixhound.services.run_state import CONDENSE_LABEL
+from mixhound.services.run_trace import observe, operation
 from mixhound.tools.deps import ToolDeps
 
 # One answer, and one retry when it does not match the schema.
@@ -109,16 +110,27 @@ class PageCondenser:
         own = ToolDeps(deps.state, call, deps.toolbox)
         usage = RunUsage()
         try:
-            result = await self.agent.run(
-                prompt,
-                deps=own,
-                model=self.models.model(call.model, helper=True),
-                model_settings=self.models.settings(call.reasoning_effort, call.model, helper=True),
-                instructions=call.instructions,
-                usage_limits=UsageLimits(request_limit=call.requests),
-                usage=usage,
+            with operation(
+                "agent",
+                label=call.label,
+                requested_model=call.model,
                 timeout=call.seconds,
-            )
+                request_limit=call.requests,
+                cost_limit=call.max_usd,
+            ):
+                result = await self.agent.run(
+                    prompt,
+                    deps=own,
+                    model=self.models.model(call.model, helper=True),
+                    model_settings=self.models.settings(
+                        call.reasoning_effort, call.model, helper=True
+                    ),
+                    instructions=call.instructions,
+                    usage_limits=UsageLimits(request_limit=call.requests),
+                    usage=usage,
+                    timeout=call.seconds,
+                )
+                observe("agent.output", output=result.output)
         except Exception as error:  # noqa: BLE001 - a failed condensing only keeps the page text
             log.warning(
                 "page_condense_failed",

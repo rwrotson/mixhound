@@ -38,6 +38,7 @@ from mixhound.services.ports import (
     TrackCatalog,
 )
 from mixhound.services.run_state import RunState, alternates, bounded
+from mixhound.services.run_trace import observe
 from mixhound.services.urls import host_matches
 
 log = logging.getLogger(__name__)
@@ -193,6 +194,7 @@ class ResultVerifier:
                     state.catalog_down = True
                     return
                 state.catalog_answers[key] = found
+            observe("candidate.catalog", candidate=track.id, key=key, recording=found)
             if found is None:
                 return
             state.recordings[track.id] = found
@@ -280,7 +282,9 @@ class ResultVerifier:
                 return None
 
         space, key = _page_address(url, track)
-        return await remember(self.cache, space, key, compute)
+        match = await remember(self.cache, space, key, compute)
+        observe("candidate.page", candidate=track.id, url=url, match=match)
+        return match
 
     # Listening links ------------------------------------------------------------------
 
@@ -362,6 +366,7 @@ class ResultVerifier:
                     if link.reachable is True and link.target_type == "track":
                         state.trust(track, link.url)
             choose_preferred(track)
+            observe("candidate.links", candidate=track.id, links=track.listening_links)
             if state.investigation_id is not None:
                 await self._store_links(track)
 

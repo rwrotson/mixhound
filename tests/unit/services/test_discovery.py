@@ -36,6 +36,7 @@ from mixhound.services.ports import CatalogEntity, CatalogId, CatalogPage, Catal
 from mixhound.services.reading import parse_page
 from mixhound.services.research import ResearchError, ResearchSteps
 from mixhound.services.run_state import STAGE_ORDER, LlmUsage, RunState
+from mixhound.services.run_trace import RunTrace, TraceEvent, trace_scope
 from mixhound.services.seed import Seeder
 from mixhound.services.verification import ResultVerifier
 from tests.fakes import FakeAgents, FakeCatalog, FakeFetch, Outcome
@@ -150,12 +151,26 @@ async def test_confirmed_result_with_sonic_evidence_is_published() -> None:
         }
     )
 
-    diagnostic = await flow.execute(state, HISTORY)
+    events: list[TraceEvent] = []
+
+    def submit(event: TraceEvent) -> bool:
+        events.append(event)
+        return True
+
+    with trace_scope(RunTrace(str(state.run.id), submit, "trace")):
+        diagnostic = await flow.execute(state, HISTORY)
 
     run = state.run
     assert run.status == "completed"
     assert [track.title for track in run.results] == ["Words"]
     published = run.results[0]
+    observations = [item.kind for item in events if item.data.get("candidate") == str(published.id)]
+    assert "candidate.catalog" in observations
+    assert "candidate.links" in observations
+    assert "candidate.score" in observations
+    assert "candidate.evidence_verdict" in observations
+    assert observations[-1] == "candidate.disposition"
+    assert events[-1].kind == "stage.end"
     assert published.verification == "verified"
     assert published.external_recording_id == "mbid:mbid-words"
     assert TRACK_PAGE in [link.url for link in published.listening_links]

@@ -19,6 +19,7 @@ from mixhound.services.agentic import AgenticWorkspace
 from mixhound.services.evidence import noted_output
 from mixhound.services.research import AgentCall, Effort, ResearchError
 from mixhound.services.run_state import RunState
+from mixhound.services.run_trace import observe, operation
 from mixhound.tools.deps import Toolbox, ToolDeps
 from mixhound.tools.reuse import prior_context
 
@@ -115,18 +116,27 @@ class PydanticResearchAgents:
         usage = RunUsage()
         with capture_run_messages() as messages:
             try:
-                result = await agent.run(
-                    prompt,
-                    deps=deps,
-                    model=self.models.model(call.model, helper=call.helper),
-                    model_settings=self.models.settings(
-                        call.reasoning_effort, call.model, helper=call.helper
-                    ),
-                    instructions=call.instructions,
-                    usage_limits=UsageLimits(request_limit=call.requests),
-                    usage=usage,
+                with operation(
+                    "agent",
+                    label=call.label,
+                    requested_model=call.model,
                     timeout=call.seconds,
-                )
+                    request_limit=call.requests,
+                    cost_limit=call.max_usd,
+                ):
+                    result = await agent.run(
+                        prompt,
+                        deps=deps,
+                        model=self.models.model(call.model, helper=call.helper),
+                        model_settings=self.models.settings(
+                            call.reasoning_effort, call.model, helper=call.helper
+                        ),
+                        instructions=call.instructions,
+                        usage_limits=UsageLimits(request_limit=call.requests),
+                        usage=usage,
+                        timeout=call.seconds,
+                    )
+                    observe("agent.output", output=result.output)
             except asyncio.CancelledError:
                 if deps.notes:
                     state.draft_notes[call.label] = list(deps.notes.values())

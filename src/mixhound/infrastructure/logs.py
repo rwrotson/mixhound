@@ -1,11 +1,13 @@
 import logging
 import logging.handlers
 import sys
-from typing import TextIO
+from typing import TextIO, cast
 
 import structlog
 
 from mixhound.config import LogSettings
+from mixhound.infrastructure.redaction import redact_payload, redact_text
+from mixhound.services.run_trace import trace_fields
 
 
 class _AppFileHandler(logging.handlers.RotatingFileHandler):
@@ -52,29 +54,50 @@ def _prepare_handlers(
     return handlers
 
 
-def setup_logging(config: LogSettings | None = None) -> None:
+def _correlate(
+    _logger: object, _method: str, event: structlog.types.EventDict
+) -> structlog.types.EventDict:
+    if event.get("event") == "research_summary":
+        event.pop("summary", None)
+    return {**trace_fields(), **event}
+
+
+def setup_logging(config: LogSettings | None = None, *, secrets: tuple[str, ...] = ()) -> None:
     """Configure structlog and stdlib handlers for the application process."""
     if config is None:
         config = LogSettings()
 
     shared_processors: list[structlog.types.Processor] = [
         structlog.contextvars.merge_contextvars,
+        _correlate,
         structlog.stdlib.add_log_level,
         structlog.stdlib.add_logger_name,
         structlog.processors.TimeStamper(fmt="iso", utc=True),
         structlog.processors.StackInfoRenderer(),
     ]
 
+    known = tuple(sorted(filter(None, secrets), key=len, reverse=True))
+
+    def redact_event(
+        _logger: object, _method: str, event: structlog.types.EventDict
+    ) -> dict[str, object]:
+        return cast("dict[str, object]", redact_payload(dict(event), known))
+
+    def redact_rendered(_logger: object, _method: str, rendered: object) -> str:
+        return redact_text(str(rendered), known)
+
     # Only JSON output formats exceptions as text; ConsoleRenderer renders exc_info itself.
     json_processors: list[structlog.types.Processor] = [
         structlog.stdlib.ProcessorFormatter.remove_processors_meta,
         structlog.processors.format_exc_info,
+        redact_event,
         structlog.processors.JSONRenderer(),
     ]
 
     console_processors: list[structlog.types.Processor] = [
         structlog.stdlib.ProcessorFormatter.remove_processors_meta,
         structlog.dev.ConsoleRenderer(),
+        redact_rendered,
     ]
     console_formatter = structlog.stdlib.ProcessorFormatter(
         processors=json_processors if config.format == "json" else console_processors,

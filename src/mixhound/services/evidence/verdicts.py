@@ -11,6 +11,7 @@ from mixhound.services.evidence.links import has_sonic_evidence
 from mixhound.services.evidence.screening import Rejection
 from mixhound.services.exclusions import NO_EXCLUSIONS, Exclusions
 from mixhound.services.identity import canonical_name, normalize
+from mixhound.services.run_trace import observe
 
 # Below this similarity estimate a candidate is shown only as a lead.
 MIN_VERIFIED_SCORE = 40
@@ -63,6 +64,7 @@ def _split_verified(
         gap = None if track.id in confirmed else "Identity not confirmed by an independent source"
         if gap is None:
             gap = _publication_gap(track, settings)
+        observe("candidate.evidence_verdict", candidate=track.id, gap=gap)
         if gap is None:
             track.verification = "verified"
             verified.append(track)
@@ -100,8 +102,10 @@ def publish_result(
             reason = "More verified results than requested"
         else:
             per_artist[artist] = per_artist.get(artist, 0) + 1
+            observe("candidate.disposition", candidate=track.id, action="published")
             published.append(track)
             continue
+        observe("candidate.disposition", candidate=track.id, action="demoted", reason=reason)
         rejections.append(Rejection(track.artist, track.title, reason, "demoted"))
         track.verification = "unverified"
         leads.insert(0, track)
@@ -109,12 +113,24 @@ def publish_result(
     kept_leads: list[DiscoveryTrack] = []
     for track in sorted(leads, key=_rank_score, reverse=True):
         if exclusions.is_upgrade(track):
+            observe(
+                "candidate.disposition",
+                candidate=track.id,
+                action="dropped",
+                reason="Previously shown lead",
+            )
             rejections.append(
                 Rejection(track.artist, track.title, "Previously shown lead", "dropped")
             )
             continue
         artist = normalize(canonical_name(track.artist))
         if per_artist.get(artist, 0) >= settings.max_per_artist:
+            observe(
+                "candidate.disposition",
+                candidate=track.id,
+                action="dropped",
+                reason="More recordings by this artist than allowed",
+            )
             rejections.append(
                 Rejection(
                     track.artist,
@@ -125,6 +141,7 @@ def publish_result(
             )
             continue
         per_artist[artist] = per_artist.get(artist, 0) + 1
+        observe("candidate.disposition", candidate=track.id, action="lead")
         kept_leads.append(track)
     result.results, result.unverified_leads = published, kept_leads
     return rejections

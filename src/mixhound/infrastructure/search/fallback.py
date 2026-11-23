@@ -1,4 +1,5 @@
 from mixhound.services.ports import SearchHit, SearchUnavailableError, WebSearch
+from mixhound.services.run_trace import observe
 
 
 class FallbackSearch:
@@ -13,6 +14,7 @@ class FallbackSearch:
         try:
             return await self.primary.search(query, count=count)
         except SearchUnavailableError as first:
+            observe("search.fallback", provider=type(self.primary).__name__, error=str(first))
             try:
                 return await self.secondary.search(query, count=count)
             except SearchUnavailableError as second:

@@ -5,6 +5,7 @@ from mixhound.models.domain import SonicProfile
 from mixhound.models.research import ResearchCandidate, ResearchOutput, ResearchSummary
 from mixhound.services.evidence.links import _split_alternate
 from mixhound.services.identity import recording_key
+from mixhound.services.run_trace import observe
 
 
 def candidate_key(candidate: ResearchCandidate) -> str:
@@ -91,6 +92,14 @@ def merge_outputs(
                 continue
             candidate = queue[rank]
             key = candidate_key(candidate)
+            if key in merged:
+                observe(
+                    "candidate.merge",
+                    key=key,
+                    strategy=name,
+                    existing=merged[key],
+                    incoming=candidate,
+                )
             finders.setdefault(key, set()).add(name)
             merged[key] = (
                 _absorb(merged[key], candidate)

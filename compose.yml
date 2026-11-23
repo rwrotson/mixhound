@@ -18,6 +18,19 @@ services:
     security_opt:
       - no-new-privileges:true
 
+  trace-viewer:
+    image: ${IMAGE_REF:-mixhound:dev}
+    profiles: [observability]
+    command: [uvicorn, "mixhound.main:create_trace_viewer", --factory, --host, 0.0.0.0, --port, "8010", --no-access-log]
+    environment:
+      MIXHOUND_OBSERVABILITY__VIEWER_TOKEN: ${MIXHOUND_OBSERVABILITY__VIEWER_TOKEN:-}
+    ports:
+      - "127.0.0.1:${MIXHOUND_TRACE_PORT:-8010}:8010"
+    volumes:
+      - mixhound-data:/data:ro
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+
   # Free web search: docker compose --profile search up -d searxng
   # mixhound in this file reaches it at http://searxng:8080, a local run at http://localhost:8888.
   searxng:
