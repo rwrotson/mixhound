@@ -1,5 +1,5 @@
 import os
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass
 from importlib.metadata import version
@@ -10,12 +10,13 @@ from pydantic import SecretStr
 
 from mixhound.agents.condenser import PageCondenser
 from mixhound.agents.runner import PydanticResearchAgents
-from mixhound.config import SearchSettings, Settings
+from mixhound.config import ObservabilitySettings, SearchSettings, Settings
 from mixhound.infrastructure.cache import DiskCache, MemoryCache
 from mixhound.infrastructure.cached_pages import CachedPages
 from mixhound.infrastructure.catalogs.deadwax import DEFAULT_SOURCES, open_catalog
 from mixhound.infrastructure.ffmpeg import FfmpegDecoder
 from mixhound.infrastructure.http import FetchPolicy, PageFetcher, open_http_client
+from mixhound.infrastructure.langfuse import LangfuseTrace
 from mixhound.infrastructure.llm.factory import ModelFactory
 from mixhound.infrastructure.logs import setup_logging
 from mixhound.infrastructure.queue import AsyncioRunQueue
@@ -68,6 +69,7 @@ from mixhound.services.ports import (
 )
 from mixhound.services.research import ResearchSteps
 from mixhound.services.run_events import RunEvents
+from mixhound.services.run_trace import TraceEvent
 from mixhound.services.runs import RunService
 from mixhound.services.seed import Seeder
 from mixhound.services.sessions import SessionService
@@ -205,6 +207,40 @@ def _trace_secrets(settings: Settings) -> tuple[str, ...]:
     return secrets
 
 
+async def _open_trace_export(
+    settings: ObservabilitySettings, stack: AsyncExitStack
+) -> Callable[[TraceEvent], None]:
+    observers: list[Callable[[TraceEvent], None]] = []
+    if settings.otlp_endpoint:
+        client = await stack.enter_async_context(httpx.AsyncClient())
+        exporter = TraceExporter(settings.otlp_endpoint, client)
+        await stack.enter_async_context(exporter.open())
+        observers.append(exporter.observe)
+    url, public_key, secret_key = (
+        settings.langfuse_url,
+        settings.langfuse_public_key,
+        settings.langfuse_secret_key,
+    )
+    if url is not None and public_key is not None and secret_key is not None:
+        client = await stack.enter_async_context(
+            httpx.AsyncClient(
+                auth=httpx.BasicAuth(public_key.get_secret_value(), secret_key.get_secret_value()),
+                headers={"x-langfuse-ingestion-version": "4"},
+                trust_env=False,
+            )
+        )
+        endpoint = f"{str(url).rstrip('/')}/api/public/otel/v1/traces"
+        exporter = TraceExporter(endpoint, client, batch_size=32)
+        await stack.enter_async_context(exporter.open())
+        observers.append(LangfuseTrace(exporter).observe)
+
+    def export(event: TraceEvent) -> None:
+        for observe in observers:
+            observe(event)
+
+    return export
+
+
 @asynccontextmanager
 async def open_container(settings: Settings) -> AsyncIterator[Container]:
     """Create application resources and release them on exit."""
@@ -262,12 +298,7 @@ async def open_container(settings: Settings) -> AsyncIterator[Container]:
         telemetry = settings.observability
         archive = None
         if owner and telemetry.enabled and settings.storage.backend == "files":
-            export = None
-            if telemetry.otlp_endpoint:
-                otlp_client = await stack.enter_async_context(httpx.AsyncClient())
-                exporter = TraceExporter(telemetry.otlp_endpoint, otlp_client)
-                await stack.enter_async_context(exporter.open())
-                export = exporter.observe
+            export = await _open_trace_export(telemetry, stack)
             archive = await stack.enter_async_context(
                 TraceArchive(
                     database_path(settings.data_dir), secrets, telemetry.retention_days, export

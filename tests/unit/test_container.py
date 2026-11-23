@@ -1,5 +1,8 @@
+import asyncio
 from pathlib import Path
+from types import SimpleNamespace
 
+import httpx
 import pytest
 from pydantic import HttpUrl, SecretStr
 
@@ -12,8 +15,15 @@ from mixhound.infrastructure.search.fallback import FallbackSearch
 from mixhound.infrastructure.search.searxng import SearxngSearch
 from mixhound.infrastructure.storage.files import FileRuns
 from mixhound.infrastructure.storage.memory import MemoryRuns
-from mixhound.models.domain import DiscoveryRun, DiscoveryRunInput, DiscoverySession
+from mixhound.models.domain import (
+    DiscoveryReference,
+    DiscoveryRun,
+    DiscoveryRunInput,
+    DiscoverySession,
+    DiscoverySettings,
+)
 from mixhound.services.skills import RESEARCH_SKILL
+from tests.support.runs import FakeExecutor
 
 
 async def test_container_opens_file_storage_and_skills(tmp_path: Path) -> None:
@@ -25,6 +35,87 @@ async def test_container_opens_file_storage_and_skills(tmp_path: Path) -> None:
         assert isinstance(container.cache, DiskCache)
         assert not container.cache.enabled
         assert container.search is None
+
+
+async def test_discovery_exports_to_langfuse_and_metadata_collector(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sent: list[httpx.Request] = []
+    langfuse_started = asyncio.Event()
+    collector_started = asyncio.Event()
+    release_langfuse = asyncio.Event()
+
+    async def send(request: httpx.Request) -> httpx.Response:
+        sent.append(request)
+        if request.url.host == "127.0.0.1":
+            langfuse_started.set()
+            await release_langfuse.wait()
+        else:
+            collector_started.set()
+        return httpx.Response(200)
+
+    def client(
+        *,
+        auth: httpx.Auth | None = None,
+        headers: dict[str, str] | None = None,
+        trust_env: bool = True,
+    ) -> httpx.AsyncClient:
+        return httpx.AsyncClient(
+            auth=auth, headers=headers, trust_env=trust_env, transport=httpx.MockTransport(send)
+        )
+
+    monkeypatch.setattr(
+        "mixhound.container.httpx", SimpleNamespace(AsyncClient=client, BasicAuth=httpx.BasicAuth)
+    )
+    for key, value in {
+        "LANGFUSE_URL": "http://127.0.0.1:3000",
+        "LANGFUSE_PUBLIC_KEY": "pk-test",
+        "LANGFUSE_SECRET_KEY": "sk-test",
+        "OTLP_ENDPOINT": "http://collector/v1/traces",
+        "RELEASE": "test-rev",
+    }.items():
+        monkeypatch.setenv(f"MIXHOUND_OBSERVABILITY__{key}", value)
+
+    async with open_container(Settings(data_dir=tmp_path)) as container:
+        reference = DiscoveryReference(kind="manual", artist="Seed", title="Song")
+        session = DiscoverySession(name="Test", references=[reference])
+        await container.repositories.sessions.save(session)
+        monkeypatch.setattr(container.discovery, "execute", FakeExecutor().execute)
+        run = await container.runs.create(
+            session.id, "private prompt sk-test", [reference], DiscoverySettings()
+        )
+        try:
+            async with asyncio.timeout(5):
+                updates = [update async for update in await container.runs.follow(run.id)]
+                assert updates
+                assert (await container.runs.get(run.id)).status == "completed"
+                await langfuse_started.wait()
+                await collector_started.wait()
+        finally:
+            release_langfuse.set()
+
+    assert {str(request.url) for request in sent} == {
+        "http://127.0.0.1:3000/api/public/otel/v1/traces",
+        "http://collector/v1/traces",
+    }
+    local = b""
+    for request in sent:
+        assert request.headers["content-type"] == "application/json"
+        if request.url.host == "127.0.0.1":
+            expected = httpx.BasicAuth("pk-test", "sk-test")
+            authorized = next(expected.auth_flow(httpx.Request("POST", request.url)))
+            assert request.headers["authorization"] == authorized.headers["authorization"]
+            assert request.headers["x-langfuse-ingestion-version"] == "4"
+            local += request.content
+        else:
+            assert "authorization" not in request.headers
+            assert "x-langfuse-ingestion-version" not in request.headers
+            assert b"private prompt" not in request.content
+    assert str(run.id).encode() in local
+    assert b"langfuse.trace.metadata.mixhound_run_id" in local
+    assert b"langfuse.observation.input" in local
+    assert b"private prompt [redacted]" in local
+    assert b"sk-test" not in local
 
 
 async def test_container_can_keep_everything_in_memory_and_search(tmp_path: Path) -> None:

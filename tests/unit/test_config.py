@@ -105,3 +105,49 @@ def test_every_setting_has_a_description() -> None:
 def test_log_file_name_must_be_a_basename(file_name: str) -> None:
     with pytest.raises(ValidationError, match="basename"):
         LogSettings(file_name=file_name)
+
+
+@pytest.mark.parametrize("url", ["http://localhost:3000", "https://127.0.0.2", "http://[::1]:3000"])
+def test_langfuse_allows_loopback_origins(monkeypatch: pytest.MonkeyPatch, url: str) -> None:
+    monkeypatch.setenv("MIXHOUND_OBSERVABILITY__LANGFUSE_URL", url)
+    monkeypatch.setenv("MIXHOUND_OBSERVABILITY__LANGFUSE_PUBLIC_KEY", "test-public")
+    monkeypatch.setenv("MIXHOUND_OBSERVABILITY__LANGFUSE_SECRET_KEY", "test-private")
+    settings = Settings().observability
+    assert str(settings.langfuse_url).rstrip("/") == url
+    assert settings.langfuse_public_key is not None
+    assert settings.langfuse_public_key.get_secret_value() == "test-public"
+    assert settings.langfuse_secret_key is not None
+    assert settings.langfuse_secret_key.get_secret_value() == "test-private"
+    assert "test-public" not in repr(settings)
+    assert "test-private" not in repr(settings)
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://192.0.2.1",
+        "https://localhost.example.com",
+        "http://127.0.0.1:3000/path",
+        "http://127.0.0.1?query",
+        "http://127.0.0.1#fragment",
+        "http://user@127.0.0.1",
+        "http://:custom-secret@127.0.0.1",
+    ],
+)
+def test_langfuse_rejects_other_origins(monkeypatch: pytest.MonkeyPatch, url: str) -> None:
+    monkeypatch.setenv("MIXHOUND_OBSERVABILITY__LANGFUSE_URL", url)
+    with pytest.raises(ValidationError, match="loopback HTTP origin") as caught:
+        Settings()
+    assert "custom-secret" not in str(caught.value)
+
+
+@pytest.mark.parametrize("missing", ["URL", "PUBLIC_KEY", "SECRET_KEY"])
+def test_langfuse_requires_complete_settings(monkeypatch: pytest.MonkeyPatch, missing: str) -> None:
+    values = {"URL": "http://127.0.0.1", "PUBLIC_KEY": "test-public", "SECRET_KEY": "test-private"}
+    values.pop(missing)
+    for name, value in values.items():
+        monkeypatch.setenv(f"MIXHOUND_OBSERVABILITY__LANGFUSE_{name}", value)
+    with pytest.raises(ValidationError, match="must be set together") as caught:
+        Settings()
+    assert "test-public" not in str(caught.value)
+    assert "test-private" not in str(caught.value)

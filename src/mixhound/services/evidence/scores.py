@@ -9,7 +9,7 @@ from mixhound.services.graph.rank import rank
 from mixhound.services.identity import fold, identity_matches, name_variants
 from mixhound.services.listening import wanted
 from mixhound.services.ports import CatalogId, CatalogRecording
-from mixhound.services.run_trace import observe
+from mixhound.services.run_trace import observe_candidate
 
 WEB_NOVELTY_BONUS = 5
 
@@ -92,9 +92,9 @@ def score_tracks(
         if not matches and track.id in web_finds:
             web_only.add(track.id)
         track.similarity_score = _combined_score(track, weights, track.id in web_only)
-        observe(
+        observe_candidate(
             "candidate.score",
-            candidate=track.id,
+            track,
             matches=matches,
             graph_raw=score,
             graph_normalizer=strongest,

@@ -5,8 +5,10 @@ import sqlite3
 import zlib
 from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import asynccontextmanager, closing, contextmanager
+from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
+from typing import cast
 from uuid import uuid4
 
 from mixhound.infrastructure.redaction import redact_payload
@@ -101,11 +103,13 @@ class TraceArchive:
         cutoff = (now_utc() - timedelta(days=self.days)).isoformat()
         db.execute("DELETE FROM runs WHERE pinned=0 AND finished < ?", (cutoff,))
 
-    def _write(self, event: TraceEvent) -> None:
-        cleaned = redact_payload(event.data, self.secrets)
-        event_body = {**vars(event), "data": cleaned}
+    def _write(self, event: TraceEvent) -> TraceEvent:
+        cleaned = replace(
+            event, data=cast(dict[str, object], redact_payload(event.data, self.secrets))
+        )
         body = zlib.compress(
-            json.dumps({"event": event_body, "redacted": cleaned != event.data}).encode(), level=3
+            json.dumps({"event": vars(cleaned), "redacted": cleaned.data != event.data}).encode(),
+            level=3,
         )
         with connect(self.path, write=True) as db:
             db.execute(
@@ -142,6 +146,7 @@ class TraceArchive:
                 db.execute("UPDATE runs SET incomplete=1 WHERE id=?", (event.run_id,))
             if event.kind == "run.finished":
                 self._prune(db)
+        return cleaned
 
     def _index_operation(self, db: sqlite3.Connection, event: TraceEvent) -> None:
         label = event.data.get("name") or event.data.get("label") or event.data.get("tool")
@@ -160,12 +165,16 @@ class TraceArchive:
     async def _drain(self) -> None:
         while (event := await self.queue.get()) is not None:
             try:
-                await asyncio.to_thread(self._write, event)
-                if self.export is not None:
-                    self.export(event)
+                cleaned = await asyncio.to_thread(self._write, event)
             except OSError, sqlite3.Error, ValueError:
                 self.failed.add(event.run_id)
                 log.warning("run_trace_write_failed run_id=%s seq=%d", event.run_id, event.seq)
+            else:
+                if self.export is not None:
+                    try:
+                        self.export(cleaned)
+                    except TypeError, ValueError, OverflowError:
+                        log.warning("run_trace_export_mapping_failed seq=%d", event.seq)
             finally:
                 if event.kind == "run.finished":
                     self.failed.discard(event.run_id)

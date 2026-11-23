@@ -69,8 +69,8 @@ of 128 MiB per run bounds storage. Set
 `MIXHOUND_OBSERVABILITY__RELEASE` to the build revision for reliable comparisons
 across releases. Optionally set `MIXHOUND_OBSERVABILITY__OTLP_ENDPOINT` to a
 collector's full HTTP URL, for example `http://localhost:4318/v1/traces`.
-OTLP sends timings, operation types, correlation IDs, and outcome codes. Model
-content stays in the local archive. Older runs retain their available summary.
+This collector receives timings, operation types, correlation IDs, and outcome
+codes. Older runs retain their available summary.
 
 ### Local Langfuse
 
@@ -99,7 +99,15 @@ curl -fsS http://127.0.0.1:3000/api/public/ready
 Open the UI and sign up. Create an organization and a project named `mixhound`,
 then generate a key pair in the project's API key settings. Save the pair in
 `deploy/langfuse/.env` as `MIXHOUND_OBSERVABILITY__LANGFUSE_PUBLIC_KEY` and
-`MIXHOUND_OBSERVABILITY__LANGFUSE_SECRET_KEY` for later worker setup.
+`MIXHOUND_OBSERVABILITY__LANGFUSE_SECRET_KEY`.
+
+For a worker running on the host, set `MIXHOUND_OBSERVABILITY__LANGFUSE_URL`
+to `http://127.0.0.1:3000` and pass both project keys through its private
+environment. The three settings are optional as a group. The URL must be a
+loopback HTTP(S) origin. File-backed workers with run capture enabled send new
+runs to Langfuse. Filter by the `mixhound_run_id` metadata key and open Timeline.
+Langfuse receives redacted inputs and outputs with a 16 KiB JSON limit per
+field. The SQLite archive retains the full redacted events within its run budget.
 
 Stop the stack with `down`. The next `up` reuses the volumes and project.
 

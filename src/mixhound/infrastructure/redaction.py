@@ -1,3 +1,4 @@
+import json
 import re
 
 _PRIVATE = re.compile(r"authorization|cookie|api.?key|secret|password|extra_headers", re.IGNORECASE)
@@ -23,5 +24,15 @@ def redact_payload(value: object, secrets: tuple[str, ...]) -> object:
     if isinstance(value, list):
         return [redact_payload(item, secrets) for item in value]
     if isinstance(value, str):
+        # Model tool calls may carry structured arguments as a JSON string.
+        if value.lstrip().startswith(("{", "[")) and _PRIVATE.search(value):
+            try:
+                decoded = json.loads(value)
+            except ValueError, RecursionError:
+                pass
+            else:
+                cleaned = redact_payload(decoded, secrets)
+                if cleaned != decoded:
+                    return json.dumps(cleaned)
         return redact_text(value, secrets)
     return value

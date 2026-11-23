@@ -1,8 +1,18 @@
 from collections.abc import Iterator
+from contextlib import suppress
+from ipaddress import ip_address
 from pathlib import Path
-from typing import Literal
+from typing import Literal, Self
 
-from pydantic import BaseModel, Field, HttpUrl, SecretStr, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    HttpUrl,
+    SecretStr,
+    field_validator,
+    model_validator,
+)
 from pydantic.fields import FieldInfo
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -195,6 +205,8 @@ class CacheSettings(BaseModel):
 class ObservabilitySettings(BaseModel):
     """Local run capture and its operator interface."""
 
+    model_config = ConfigDict(hide_input_in_errors=True)
+
     enabled: bool = Field(default=True, description="Capture new file-backed discovery runs")
     retention_days: int = Field(default=90, ge=1, description="Days to keep unpinned run traces")
     release: str | None = Field(default=None, description="Build revision recorded on run traces")
@@ -202,6 +214,41 @@ class ObservabilitySettings(BaseModel):
         default=None, description="Password for the trace viewer"
     )
     otlp_endpoint: str | None = Field(default=None, description="Optional OTLP HTTP traces URL")
+    langfuse_url: HttpUrl | None = Field(default=None, description="Loopback Langfuse base URL")
+    langfuse_public_key: SecretStr | None = Field(default=None, description="Langfuse project key")
+    langfuse_secret_key: SecretStr | None = Field(
+        default=None, description="Langfuse project secret key"
+    )
+
+    @field_validator("langfuse_url")
+    @classmethod
+    def validate_langfuse_url(cls, url: HttpUrl | None) -> HttpUrl | None:
+        """Allow an HTTP origin on the local machine."""
+        if url is None:
+            return None
+        host = str(url.host)
+        loopback = host == "localhost"
+        if not loopback:
+            with suppress(ValueError):
+                loopback = ip_address(host.strip("[]")).is_loopback
+        if (
+            not loopback
+            or url.username is not None
+            or url.password is not None
+            or url.path != "/"
+            or url.query is not None
+            or url.fragment is not None
+        ):
+            raise ValueError("Langfuse URL must be a loopback HTTP origin")
+        return url
+
+    @model_validator(mode="after")
+    def validate_langfuse_settings(self) -> Self:
+        """Require the URL and both credentials together."""
+        configured = (self.langfuse_url, self.langfuse_public_key, self.langfuse_secret_key)
+        if any(value is not None for value in configured) and not all(configured):
+            raise ValueError("Langfuse URL, public key, and secret key must be set together")
+        return self
 
 
 class Settings(BaseSettings):
@@ -212,6 +259,7 @@ class Settings(BaseSettings):
         env_file=".env",
         env_nested_delimiter="__",
         env_ignore_empty=True,
+        hide_input_in_errors=True,
         extra="ignore",
     )
 

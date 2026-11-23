@@ -9,7 +9,7 @@ from uuid import uuid4
 
 from pydantic import TypeAdapter
 
-from mixhound.models.domain import now_utc
+from mixhound.models.domain import DiscoveryTrack, now_utc
 
 log = logging.getLogger(__name__)
 _PAYLOAD = TypeAdapter(dict[str, object])
@@ -98,6 +98,11 @@ def observe(kind: str, **data: object) -> None:
     """Record an observation when tracing is active."""
     if (trace := _trace.get()) is not None:
         trace.record(kind, data)
+
+
+def observe_candidate(kind: str, track: DiscoveryTrack, **data: object) -> None:
+    """Record a decision with the candidate's Mixhound identity."""
+    observe(kind, candidate=track.id, artist=track.artist, title=track.title, **data)
 
 
 @contextmanager

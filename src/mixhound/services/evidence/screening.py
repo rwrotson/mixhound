@@ -10,7 +10,7 @@ from mixhound.models.domain import (
 from mixhound.services.errors import MixhoundError
 from mixhound.services.exclusions import NO_EXCLUSIONS, Exclusions, identity_keys
 from mixhound.services.identity import normalize, recording_key
-from mixhound.services.run_trace import observe
+from mixhound.services.run_trace import observe_candidate
 
 
 class ResearchEvidenceError(MixhoundError, ValueError):
@@ -49,11 +49,9 @@ class _Screen:
     rejections: list[Rejection] = field(default_factory=list)
 
     def note(self, track: DiscoveryTrack, reason: str, action: str) -> None:
-        observe(
+        observe_candidate(
             "candidate.screen",
-            candidate=track.id,
-            artist=track.artist,
-            title=track.title,
+            track,
             reason=reason,
             action=action,
         )
@@ -227,9 +225,9 @@ def trim_to_target(result: DiscoveryResearchResult, target: int) -> list[Rejecti
     result.results = [track for track in result.results if id(track) in kept]
     result.unverified_leads = [track for track in result.unverified_leads if id(track) in kept]
     for track in ranked[target:]:
-        observe(
+        observe_candidate(
             "candidate.screen",
-            candidate=track.id,
+            track,
             reason="Below research target",
             action="dropped",
             target=target,
