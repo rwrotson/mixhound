@@ -20,5 +20,5 @@ compose*.yml
 Dockerfile
 requirements-audit.txt
 AGENTS.md
-CLAUDE.md
+docs/agents/
 CHANGELOG.md
