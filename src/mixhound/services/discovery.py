@@ -11,6 +11,7 @@ from mixhound.models.domain import (
     now_utc,
 )
 from mixhound.models.research import ResearchOutput
+from mixhound.models.scoring import ScoringWeights
 from mixhound.services.agentic import ORCHESTRATION_NOTE, AgenticWorkspace, RunServices
 from mixhound.services.audio import AudioMatcher
 from mixhound.services.budgets import DEPTH_BUDGETS
@@ -21,6 +22,7 @@ from mixhound.services.evidence import (
     merge_outputs,
     publish_result,
     research_result,
+    score_tracks,
     screen_research_result,
     trim_to_target,
 )
@@ -32,7 +34,7 @@ from mixhound.services.salvage import SALVAGE_SOURCE, partial_message, salvaged_
 from mixhound.services.seed import Seeder
 from mixhound.services.strategies import STRATEGIES
 from mixhound.services.verification import ResultVerifier, promote_album_sources
-from mixhound.services.web_research import web_discoveries, web_metrics
+from mixhound.services.web_research import web_finds, web_metrics
 
 log = logging.getLogger(__name__)
 
@@ -46,11 +48,13 @@ class DiscoveryExecutor:
         verifier: ResultVerifier,
         audio_matcher: AudioMatcher,
         steps: ResearchSteps,
+        scoring: ScoringWeights | None = None,
     ) -> None:
         self.seeder = seeder
         self.verifier = verifier
         self.audio_matcher = audio_matcher
         self.steps = steps
+        self.scoring = scoring or ScoringWeights()
 
     async def execute(self, state: RunState, history: RunHistory) -> dict[str, object]:
         """Run every stage, record on the run how it ended and return its diagnostic.
@@ -133,7 +137,6 @@ class DiscoveryExecutor:
         )
         await self._verify(state, result, workspace, exclusions)
         state.check()
-        state.web_discoveries = web_discoveries(state, workspace.expansion.graph, result.results)
         run.results = result.results
         run.unverified_leads = result.unverified_leads
         run.sonic_profile = result.sonic_profile
@@ -177,7 +180,16 @@ class DiscoveryExecutor:
             await workspace.complete()
             await self.audio_matcher.compare(state, result, workspace.preparation)
         with state.enter("publish"):
+            tracks = result.results + result.unverified_leads
+            web_only = score_tracks(
+                tracks,
+                workspace.expansion.graph,
+                state.recordings,
+                web_finds(state, tracks),
+                self.scoring,
+            )
             state.rejections += publish_result(result, run_input, state.confirmed, exclusions)
+            state.web_discoveries = sum(track.id in web_only for track in result.results)
 
 
 async def _salvaging(

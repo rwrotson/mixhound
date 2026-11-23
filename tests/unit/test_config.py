@@ -43,6 +43,25 @@ def test_nested_environment_variables(monkeypatch: pytest.MonkeyPatch, tmp_path:
     assert settings.log.dir == tmp_path
 
 
+def test_scoring_weights_can_be_overridden(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("MIXHOUND_SCORING__LLM_WEIGHT", "0.4")
+    monkeypatch.setenv("MIXHOUND_SCORING__GRAPH_WEIGHT", "0.5")
+    monkeypatch.setenv("MIXHOUND_SCORING__AUDIO_WEIGHT", "0")
+
+    weights = load_settings().scoring
+
+    assert (weights.llm_weight, weights.graph_weight, weights.audio_weight) == (0.4, 0.5, 0)
+
+
+def test_all_scoring_signals_cannot_be_disabled(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("MIXHOUND_SCORING__LLM_WEIGHT", "0")
+    monkeypatch.setenv("MIXHOUND_SCORING__GRAPH_WEIGHT", "0")
+    monkeypatch.setenv("MIXHOUND_SCORING__AUDIO_WEIGHT", "0")
+
+    with pytest.raises(ValidationError, match="At least one scoring weight must be positive"):
+        load_settings()
+
+
 def test_process_environment_overrides_dotenv(monkeypatch: pytest.MonkeyPatch) -> None:
     Path(".env").write_text("MIXHOUND_LOG__LEVEL=ERROR\nMIXHOUND_LOG__FORMAT=json\n")
     monkeypatch.setenv("MIXHOUND_LOG__LEVEL", "DEBUG")

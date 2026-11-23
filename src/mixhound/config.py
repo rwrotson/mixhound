@@ -6,6 +6,8 @@ from pydantic import BaseModel, Field, HttpUrl, SecretStr, field_validator
 from pydantic.fields import FieldInfo
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from mixhound.models.scoring import ScoringWeights
+
 ENV_PREFIX = "MIXHOUND_"
 PACKAGED_SKILLS_DIR = Path(__file__).resolve().parent / "skills"
 
@@ -215,6 +217,7 @@ class Settings(BaseSettings):
     search: SearchSettings = Field(default_factory=SearchSettings)
     llm: LlmSettings = Field(default_factory=LlmSettings)
     reading: ReadingSettings = Field(default_factory=ReadingSettings)
+    scoring: ScoringWeights = Field(default_factory=ScoringWeights)
     storage: StorageSettings = Field(default_factory=StorageSettings)
     queue: QueueSettings = Field(default_factory=QueueSettings)
     cache: CacheSettings = Field(default_factory=CacheSettings)

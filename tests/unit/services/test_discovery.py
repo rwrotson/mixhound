@@ -9,6 +9,7 @@ from mixhound.infrastructure.cache import MemoryCache
 from mixhound.infrastructure.skills import load_catalog
 from mixhound.memory.context import RunHistory
 from mixhound.models.domain import (
+    DiscoveryResearchResult,
     DiscoveryRun,
     DiscoveryRunInput,
     DiscoverySettings,
@@ -22,11 +23,14 @@ from mixhound.models.research import (
     ResearchPath,
     ResearchSource,
 )
+from mixhound.models.responses import RunOut
+from mixhound.models.scoring import ScoringWeights
 from mixhound.services.agentic import ORCHESTRATION_NOTE, AgenticWorkspace, DelegateLimits
 from mixhound.services.audio import AudioMatcher
 from mixhound.services.discovery import DiscoveryExecutor, _record_failure
 from mixhound.services.evidence import ResearchEvidenceError
-from mixhound.services.graph.build import RECORDING, admit
+from mixhound.services.graph.build import RECORDING, admit, connects
+from mixhound.services.graph.model import Evidence, Seed
 from mixhound.services.pages import PageInspector
 from mixhound.services.ports import CatalogEntity, CatalogId, CatalogPage, CatalogRecording
 from mixhound.services.reading import parse_page
@@ -71,6 +75,7 @@ def words(**changes: object) -> ResearchOutput:
 def discovery(
     outcomes: dict[str, Outcome],
     orchestration: Callable[[AgenticWorkspace], Awaitable[None]] | None = None,
+    scoring: ScoringWeights | None = None,
 ) -> tuple[DiscoveryExecutor, FakeAgents]:
     agents = FakeAgents(outcomes, orchestration)
     catalog = FakeCatalog({("Low", "Words"): WORDS})
@@ -81,6 +86,7 @@ def discovery(
             verifier,
             AudioMatcher(None),
             ResearchSteps(agents, verifier, SKILLS),
+            scoring=scoring,
         ),
         agents,
     )
@@ -173,6 +179,54 @@ async def test_confirmed_result_with_sonic_evidence_is_published() -> None:
 
 
 @pytest.mark.parametrize(
+    ("audio", "weights", "expected"),
+    [
+        (40, ScoringWeights(), 73),
+        (None, ScoringWeights(), 79),
+        (40, ScoringWeights(llm_weight=0, graph_weight=0.5, audio_weight=0.5), 70),
+    ],
+)
+async def test_discovery_publishes_combined_score_and_components(
+    monkeypatch: pytest.MonkeyPatch, audio: int | None, weights: ScoringWeights, expected: int
+) -> None:
+    async def prepare(space: AgenticWorkspace) -> None:
+        graph = space.expansion.graph
+        root = admit(graph, CatalogEntity(RECORDING, "El Hace", artist="Idaho"), "ref")
+        result = admit(
+            graph,
+            CatalogEntity(
+                RECORDING,
+                "Words",
+                (CatalogId("musicbrainz_recording", "mbid-words"),),
+                artist="Low",
+            ),
+            "ref",
+        )
+        assert root
+        assert result
+        graph.seeds["ref"] = Seed(root, "ref", 3, negative=False)
+        connects(graph, root, result, "similar", Evidence("similar", "recording", ()))
+
+    async def measure(
+        state: RunState, result: DiscoveryResearchResult, preparation: object
+    ) -> None:
+        result.results[0].audio_similarity = audio
+
+    state = run_state()
+    flow, _ = discovery(
+        {"research": words(), "listening": LinkSearchOutput(links=[])}, prepare, weights
+    )
+    monkeypatch.setattr(flow.audio_matcher, "compare", measure)
+    await flow.execute(state, HISTORY)
+
+    (published,) = RunOut.model_validate(state.run).results
+    assert published.llm_score == 70
+    assert published.graph_score == 100
+    assert published.audio_similarity == audio
+    assert published.similarity_score == expected
+
+
+@pytest.mark.parametrize(
     ("page_text", "qualifier", "graph_match", "found"),
     [
         ("Low — Words", None, None, 1),
@@ -233,6 +287,7 @@ async def test_web_discovery_metrics_use_opened_pages_and_the_run_graph(
 
     assert diagnostic["web_actions"] == {"numerator": 2, "denominator": 4, "share": 0.5}
     assert diagnostic["web_discoveries"] == {"numerator": found, "denominator": 1, "share": found}
+    assert state.run.results[0].similarity_score == 70 + 5 * found
 
 
 async def test_low_score_becomes_a_lead() -> None:

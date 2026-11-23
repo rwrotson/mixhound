@@ -230,6 +230,7 @@ async def open_container(settings: Settings) -> AsyncIterator[Container]:
             verifier,
             AudioMatcher(audio),
             ResearchSteps(agents, verifier, skills),
+            scoring=settings.scoring,
         )
         runs = RunService(
             repositories.sessions,

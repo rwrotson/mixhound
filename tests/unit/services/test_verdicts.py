@@ -1,3 +1,5 @@
+import pytest
+
 from mixhound.models.domain import (
     DiscoveryResearchResult,
     DiscoveryRunInput,
@@ -5,7 +7,9 @@ from mixhound.models.domain import (
     DiscoverySource,
     DiscoveryTrack,
 )
-from mixhound.services.evidence import AUDIO_WEIGHT, MIN_VERIFIED_SCORE, publish_result, rank_score
+from mixhound.models.scoring import ScoringWeights
+from mixhound.services.evidence import MIN_VERIFIED_SCORE, publish_result, score_tracks
+from mixhound.services.graph.model import Graph
 
 EVIDENCE = DiscoverySource(
     url="https://label.bandcamp.com/track/x",
@@ -38,10 +42,27 @@ def publish(
     return result, [(item.artist, item.reason, item.action) for item in rejections]
 
 
-def test_rank_blends_measured_audio_similarity() -> None:
-    assert rank_score(track("A", 80)) == 80
-    blended = rank_score(track("A", 80, audio_similarity=40))
-    assert blended == (1 - AUDIO_WEIGHT) * 80 + AUDIO_WEIGHT * 40
+@pytest.mark.parametrize(
+    ("llm", "audio", "bonus", "expected"),
+    [
+        (80, 40, False, 72),
+        (80, None, False, 80),
+        (80, 0, False, 64),
+        (None, 40, False, 40),
+        (98, None, True, 100),
+        (None, None, True, None),
+    ],
+)
+def test_combined_score_uses_available_signals(
+    llm: int | None, audio: int | None, bonus: bool, expected: int | None
+) -> None:
+    found = track("A", llm_score=llm, audio_similarity=audio)
+    web_finds = {found.id} if bonus else set()
+
+    assert score_tracks([found], Graph(), {}, web_finds, ScoringWeights()) == web_finds
+    assert found.similarity_score == expected
+    assert found.llm_score == llm
+    assert found.graph_score is None
 
 
 def test_per_artist_and_desired_count_limits_demote_and_drop() -> None:
@@ -65,6 +86,18 @@ def test_per_artist_and_desired_count_limits_demote_and_drop() -> None:
         ("C", "More verified results than requested", "demoted"),
         ("A", "More recordings by this artist than allowed", "dropped"),
     ]
+
+
+def test_publication_uses_combined_similarity_to_fill_result_limit() -> None:
+    stronger_model_score = track("A", llm_score=80, audio_similarity=10)
+    stronger_combined_score = track("B", llm_score=75, audio_similarity=95)
+    tracks = [stronger_model_score, stronger_combined_score]
+    score_tracks(tracks, Graph(), {}, set(), ScoringWeights())
+
+    result, _ = publish(*tracks, settings=DiscoverySettings(desired_count=1))
+
+    assert [(item.artist, item.similarity_score) for item in result.results] == [("B", 79)]
+    assert [(item.artist, item.similarity_score) for item in result.unverified_leads] == [("A", 66)]
 
 
 def test_unconfirmed_weak_or_unexplained_candidates_stay_leads() -> None:

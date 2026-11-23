@@ -2,7 +2,7 @@ from datetime import datetime
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from mixhound.models.domain import Polarity, SonicProfile, StrategyMetrics
 
@@ -137,7 +137,9 @@ class ResultTrackOut(ApiOut):
     original_artist: str | None
     original_title: str | None
     external_recording_id: str | None
-    similarity_score: int | None
+    similarity_score: int | None = Field(description="Combined similarity on a 0-100 scale")
+    llm_score: int | None = Field(description="Model similarity estimate on a 0-100 scale")
+    graph_score: int | None = Field(description="Relative graph rank on a 0-100 scale")
     confidence: Literal["low", "medium", "high"]
     audio_analyzed: bool
     audio_analysis_evidence: str | None

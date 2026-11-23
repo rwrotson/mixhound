@@ -954,6 +954,34 @@
           "default": null,
           "title": "Similarity Score"
         },
+        "llm_score": {
+          "anyOf": [
+            {
+              "maximum": 100,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Llm Score"
+        },
+        "graph_score": {
+          "anyOf": [
+            {
+              "maximum": 100,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Graph Score"
+        },
         "confidence": {
           "default": "low",
           "enum": [

@@ -14,8 +14,6 @@ from mixhound.services.identity import canonical_name, normalize
 
 # Below this similarity estimate a candidate is shown only as a lead.
 MIN_VERIFIED_SCORE = 40
-# Weight of the measured audio similarity in the ranking score, when one exists.
-AUDIO_WEIGHT = 0.3
 
 
 def _publication_gap(track: DiscoveryTrack, settings: DiscoverySettings) -> str | None:
@@ -48,12 +46,8 @@ def _rationale_gap(track: DiscoveryTrack) -> str | None:
     return None
 
 
-def rank_score(track: DiscoveryTrack) -> float:
-    """The research estimate, blended with measured audio similarity when there is one."""
-    score = float(track.similarity_score or 0)
-    if track.audio_similarity is not None:
-        score = (1 - AUDIO_WEIGHT) * score + AUDIO_WEIGHT * track.audio_similarity
-    return score
+def _rank_score(track: DiscoveryTrack) -> int:
+    return track.similarity_score or 0
 
 
 def _split_verified(
@@ -89,13 +83,13 @@ def publish_result(
     """Decide verified results and leads from server-side evidence.
 
     A candidate is verified when the server confirmed its identity (`confirmed`) and it has
-    a similarity estimate of at least MIN_VERIFIED_SCORE with reasons. Results are ranked
-    by `rank_score`, limited to `max_per_artist` per artist and to `desired_count`.
+    a similarity score of at least MIN_VERIFIED_SCORE with reasons. Results are ranked
+    by that score, limited to `max_per_artist` per artist and to `desired_count`.
     """
     settings = run_input.settings
     rejections: list[Rejection] = []
     verified, leads = _split_verified(result, settings, confirmed, rejections)
-    verified.sort(key=rank_score, reverse=True)
+    verified.sort(key=_rank_score, reverse=True)
     per_artist: dict[str, int] = {}
     published: list[DiscoveryTrack] = []
     for track in verified:
@@ -113,7 +107,7 @@ def publish_result(
         leads.insert(0, track)
 
     kept_leads: list[DiscoveryTrack] = []
-    for track in sorted(leads, key=rank_score, reverse=True):
+    for track in sorted(leads, key=_rank_score, reverse=True):
         if exclusions.is_upgrade(track):
             rejections.append(
                 Rejection(track.artist, track.title, "Previously shown lead", "dropped")

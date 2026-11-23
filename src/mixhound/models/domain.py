@@ -152,6 +152,8 @@ class DiscoveryTrack(DatedRecord):
     original_title: str | None = None
     external_recording_id: str | None = None
     similarity_score: int | None = Field(default=None, ge=0, le=100)
+    llm_score: int | None = Field(default=None, ge=0, le=100)
+    graph_score: int | None = Field(default=None, ge=0, le=100)
     confidence: Literal["low", "medium", "high"] = "low"
     audio_analyzed: bool = False
     audio_analysis_evidence: str | None = None

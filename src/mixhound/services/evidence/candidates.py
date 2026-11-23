@@ -50,6 +50,7 @@ def candidate_track(
         original_artist=candidate.original_artist,
         original_title=candidate.original_title,
         similarity_score=candidate.similarity_score,
+        llm_score=candidate.similarity_score,
         confidence=candidate.confidence,
         researched=candidate.researched,
         similarities=candidate.similarities,

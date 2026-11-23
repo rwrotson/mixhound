@@ -62,3 +62,13 @@ def test_reference_input_takes_every_client_field() -> None:
         "id",
         "created_at",
     }
+
+
+def test_legacy_result_keeps_its_similarity_score() -> None:
+    track = DiscoveryTrack.model_validate_json(
+        '{"artist": "Low", "title": "Words", "similarity_score": 70}'
+    )
+
+    response = ResultTrackOut.model_validate(track)
+
+    assert (response.similarity_score, response.llm_score, response.graph_score) == (70, None, None)
