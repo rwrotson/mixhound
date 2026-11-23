@@ -26,4 +26,5 @@ async def describe_recording(
         return "The music catalogs are unavailable right now."
     if recording is None:
         return f"No catalog knows {artist} — {title}."
+    deps.described.append((artist, title, version))
     return describe(recording)

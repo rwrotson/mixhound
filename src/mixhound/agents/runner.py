@@ -138,7 +138,10 @@ class PydanticResearchAgents:
                 if notes:
                     state.notes[call.label] = [note.model_dump_json() for note in notes]
                 raise ResearchError(
-                    failure_code(error), str(error)[-MAX_DETAIL:], notes=notes
+                    failure_code(error),
+                    str(error)[-MAX_DETAIL:],
+                    notes=notes,
+                    described=list(deps.described),
                 ) from error
             finally:
                 state.add_usage(call.label, call_usage(usage, deps))

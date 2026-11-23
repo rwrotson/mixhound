@@ -4,6 +4,9 @@ from pathlib import Path
 
 import structlog
 from deadwax import (
+    AlbumQuery,
+    ArtistIdentity,
+    ArtistQuery,
     Capability,
     Deadwax,
     DeadwaxError,
@@ -12,22 +15,37 @@ from deadwax import (
     EntityType,
     ErrorKind,
     IdKind,
+    LabelQuery,
     LookupConfig,
+    MetricKind,
     Provenance,
     Query,
+    RecordIdentity,
     Relation,
     RelationKind,
     RelationLimit,
     Request,
+    TrackQuery,
+    UnresolvedQuery,
 )
 
 from mixhound.config import DeadwaxSettings
 from mixhound.services.ports import (
     CATALOG_SOURCES,
+    CatalogCredit,
+    CatalogEntity,
+    CatalogEntityFacts,
+    CatalogEntityType,
+    CatalogId,
     CatalogLead,
     CatalogLink,
+    CatalogListeners,
     CatalogPage,
     CatalogRecording,
+    CatalogRelation,
+    CatalogSimilarity,
+    CatalogSource,
+    CatalogTag,
     CatalogUnavailableError,
     DossierFact,
     LeadGroup,
@@ -45,17 +63,33 @@ UNAVAILABLE = frozenset(
     {ErrorKind.FAILED, ErrorKind.TIMEOUT, ErrorKind.BLOCKED, ErrorKind.RATE_LIMITED}
 )
 
-REFERENCE_FACETS = frozenset(
-    {Capability.IDENTITY, Capability.TAGS, Capability.RELATIONS, Capability.PREVIEWS}
+# Keep the original selection for unconfigured installations across deadwax upgrades.
+DEFAULT_SOURCES = (
+    "musicbrainz",
+    "itunes",
+    "odesli",
+    "bandcamp",
+    "wikipedia",
+    "lastfm",
+    "discogs",
+    "listenbrainz",
+    "secondhandsongs",
+    "kexp",
+    "spotify",
+    "youtube",
+    "genius",
 )
-REFERENCE_RELATIONS = (
-    RelationLimit(kind=RelationKind.SIMILAR, target=EntityType.RECORDING, per_source=15),
-    RelationLimit(kind=RelationKind.SIMILAR, target=EntityType.ARTIST, per_source=8),
-    RelationLimit(kind=RelationKind.SIMILAR_ARTIST_RECORDING, per_source=16),
-    RelationLimit(kind=RelationKind.MEMBER, per_source=6),
-    RelationLimit(kind=RelationKind.PROJECT, per_source=6),
-    RelationLimit(kind=RelationKind.ASSOCIATED, per_source=6),
+
+ENTITY_FACETS = frozenset(
+    {
+        Capability.IDENTITY,
+        Capability.TAGS,
+        Capability.RELATIONS,
+        Capability.CREDITS,
+        Capability.METRICS,
+    }
 )
+REFERENCE_FACETS = ENTITY_FACETS | {Capability.PREVIEWS}
 CANDIDATE_FACETS = frozenset(
     {
         Capability.IDENTITY,
@@ -80,6 +114,35 @@ CANDIDATE_RELATIONS = tuple(
         (RelationKind.SAMPLES, 5),
     )
 )
+RECORD_RELATIONS = (
+    *CANDIDATE_RELATIONS,
+    RelationLimit(kind=RelationKind.COMPILATION, target=EntityType.RELEASE, per_source=3),
+    RelationLimit(kind=RelationKind.ASSOCIATED, target=EntityType.ARTIST, per_source=6),
+)
+REFERENCE_RELATIONS = (
+    *RECORD_RELATIONS,
+    RelationLimit(kind=RelationKind.SIMILAR, target=EntityType.RECORDING, per_source=15),
+    RelationLimit(kind=RelationKind.SIMILAR, target=EntityType.ARTIST, per_source=8),
+    RelationLimit(kind=RelationKind.SIMILAR_ARTIST_RECORDING, per_source=16),
+)
+ARTIST_RELATIONS = (
+    RelationLimit(kind=RelationKind.SIMILAR, target=EntityType.ARTIST, per_source=8),
+    RelationLimit(kind=RelationKind.MEMBER, target=EntityType.ARTIST, per_source=6),
+    RelationLimit(kind=RelationKind.PROJECT, target=EntityType.ARTIST, per_source=6),
+    RelationLimit(kind=RelationKind.ASSOCIATED, target=EntityType.ARTIST, per_source=6),
+    RelationLimit(kind=RelationKind.RELEASE, target=EntityType.RELEASE, per_source=8),
+)
+LABEL_RELATIONS = (
+    RelationLimit(kind=RelationKind.PARENT_LABEL, target=EntityType.LABEL, per_source=3),
+    RelationLimit(kind=RelationKind.SUBLABEL, target=EntityType.LABEL, per_source=8),
+    RelationLimit(kind=RelationKind.LABEL_RELEASE, target=EntityType.RELEASE, per_source=8),
+)
+EXPLORATION_RELATIONS = {
+    CatalogEntityType.ARTIST: ARTIST_RELATIONS,
+    CatalogEntityType.LABEL: LABEL_RELATIONS,
+    CatalogEntityType.RECORDING: RECORD_RELATIONS,
+    CatalogEntityType.RELEASE: RECORD_RELATIONS,
+}
 # A lookup from a streaming page: song.link and the stores add the record's other pages.
 LINK_FACETS = frozenset({Capability.IDENTITY, Capability.LINKS})
 
@@ -88,6 +151,7 @@ MUSICBRAINZ_RELATIONS = frozenset(
     {RelationKind.MEMBER, RelationKind.PROJECT, RelationKind.ASSOCIATED}
 )
 MEMBER_RELATION = "member of band"
+ID_KINDS = {kind.value: kind for kind in IdKind}
 
 
 def lookup_config(settings: DeadwaxSettings, data_dir: Path) -> LookupConfig:
@@ -105,13 +169,12 @@ def lookup_config(settings: DeadwaxSettings, data_dir: Path) -> LookupConfig:
         "http": {"contact": settings.contact},
         "cache": {"enabled": settings.cache_enabled, "path": data_dir / "deadwax-cache"},
         "adapter_timeout": settings.adapter_timeout,
+        "default_sources": DEFAULT_SOURCES if settings.sources is None else tuple(settings.sources),
         "sources": {
             name: {key: value for key, value in fields.items() if value is not None}
             for name, fields in secrets.items()
         },
     }
-    if settings.sources is not None:
-        values["default_sources"] = tuple(settings.sources)
     return LookupConfig.model_validate(values)
 
 
@@ -122,12 +185,30 @@ async def open_catalog(settings: DeadwaxSettings, data_dir: Path) -> AsyncIterat
         yield DeadwaxCatalog(client)
 
 
-def _query(artist: str, title: str, version: str | None, isrc: str | None) -> Query:
+def _query(artist: str, title: str, version: str | None, isrc: str | None) -> TrackQuery:
     # deadwax reads the version from the title, as catalogs print it.
     if version and version.casefold() not in title.casefold():
         title = f"{title} ({version})"
     ids = {IdKind.ISRC: isrc} if isrc else {}
-    return Query(kind=EntityKind.TRACK, artist=artist, title=title, ids=ids)
+    return TrackQuery(artist=artist, title=title, ids=ids)
+
+
+def _entity_query(entity: CatalogEntity) -> Query | None:
+    ids: dict[IdKind, str] = {}
+    for item in entity.ids:
+        if (kind := ID_KINDS.get(item.namespace)) is not None:
+            ids.setdefault(kind, item.value)
+    match entity.kind:
+        case CatalogEntityType.ARTIST:
+            return ArtistQuery(name=entity.name, ids=ids, url=entity.url)
+        case CatalogEntityType.LABEL:
+            return LabelQuery(name=entity.name, ids=ids, url=entity.url)
+        case CatalogEntityType.RECORDING if entity.artist or entity.url:
+            return TrackQuery(artist=entity.artist, title=entity.name, ids=ids, url=entity.url)
+        case CatalogEntityType.RELEASE if entity.artist or entity.url:
+            return AlbumQuery(artist=entity.artist, title=entity.name, ids=ids, url=entity.url)
+        case _:
+            return None
 
 
 class DeadwaxCatalog:
@@ -146,7 +227,7 @@ class DeadwaxCatalog:
             tags_per_source=TAGS_PER_SOURCE,
             relations=REFERENCE_RELATIONS,
         )
-        return await self._lookup(request)
+        return await self._recording_lookup(request)
 
     async def candidate(
         self, artist: str, title: str, *, version: str | None = None, isrc: str | None = None
@@ -158,13 +239,34 @@ class DeadwaxCatalog:
             tags_per_source=TAGS_PER_SOURCE,
             relations=CANDIDATE_RELATIONS,
         )
-        return await self._lookup(request)
+        return await self._recording_lookup(request)
 
     async def links(self, url: str) -> CatalogRecording | None:
         """Return identity and service links of the recording behind one of its pages."""
-        return await self._lookup(Request(query=Query(url=url), facets=LINK_FACETS))
+        request = Request(query=UnresolvedQuery(url=url), facets=LINK_FACETS)
+        return await self._recording_lookup(request)
 
-    async def _lookup(self, request: Request) -> CatalogRecording | None:
+    async def explore(self, entity: CatalogEntity) -> CatalogEntityFacts | None:
+        """Fetch bounded evidence for a single entity, preserving its record kind."""
+        query = _entity_query(entity)
+        if query is None:
+            return None
+        result = await self._lookup(
+            Request(
+                query=query,
+                facets=ENTITY_FACETS,
+                tags_per_source=TAGS_PER_SOURCE,
+                relations=EXPLORATION_RELATIONS[entity.kind],
+            )
+        )
+        facts = _entity_facts(result) if result is not None else None
+        return facts if facts is not None and facts.entity.kind is entity.kind else None
+
+    async def _recording_lookup(self, request: Request) -> CatalogRecording | None:
+        result = await self._lookup(request)
+        return recording(result) if result is not None else None
+
+    async def _lookup(self, request: Request) -> Dossier | None:
         try:
             dossier = await self.client.lookup(request)
         except DeadwaxError as failure:
@@ -183,13 +285,18 @@ class DeadwaxCatalog:
             ):
                 raise CatalogUnavailableError("MusicBrainz is unavailable")
             return None
-        return recording(dossier)
+        return dossier
 
 
 def recording(dossier: Dossier) -> CatalogRecording | None:
     """Map a dossier to what mixhound reads; None without an artist and a title."""
     identity = dossier.identity
-    if identity.artist is None or identity.title is None:
+    if (
+        not isinstance(identity, RecordIdentity)
+        or identity.kind is EntityKind.ALBUM
+        or identity.artist is None
+        or identity.title is None
+    ):
         return None
     artist_sources = {item.source for item in identity.artist.sources}
     title_sources = [item for item in identity.title.sources if item.source in artist_sources]
@@ -221,6 +328,7 @@ def recording(dossier: Dossier) -> CatalogRecording | None:
         previews=_previews(dossier),
         leads=tuple(lead for relation in dossier.relations if (lead := _lead(relation))),
         facts=_facts(dossier),
+        entity_facts=_entity_facts(dossier),
     )
 
 
@@ -230,6 +338,86 @@ def _first_id(dossier: Dossier, kind: IdKind) -> str | None:
 
 def _year(date: str | None) -> int | None:
     return int(date[:4]) if date and date[:4].isdigit() else None
+
+
+def _sources(sources: list[Provenance]) -> tuple[CatalogSource, ...]:
+    return tuple(CatalogSource(item.source, item.url) for item in sources)
+
+
+def _entity_facts(dossier: Dossier) -> CatalogEntityFacts | None:
+    identity = dossier.identity
+    ids = tuple(CatalogId(item.kind.value, item.value) for item in identity.external_ids)
+    if isinstance(identity, RecordIdentity):
+        if identity.title is None or identity.artist is None:
+            return None
+        album = identity.kind is EntityKind.ALBUM
+        ids = tuple(dict.fromkeys((*ids, *(CatalogId("isrc", i.value) for i in identity.isrcs))))
+        entity = CatalogEntity(
+            CatalogEntityType.RELEASE if album else CatalogEntityType.RECORDING,
+            identity.title.value,
+            ids=ids,
+            url=dossier.query.url,
+            artist=identity.artist.value,
+            year=_year(identity.date.value if identity.date else None),
+        )
+        sources = _sources(identity.title.sources)
+    else:
+        if identity.name is None:
+            return None
+        entity = CatalogEntity(
+            CatalogEntityType.ARTIST
+            if isinstance(identity, ArtistIdentity)
+            else CatalogEntityType.LABEL,
+            identity.name.value,
+            ids=ids,
+            url=dossier.query.url,
+            country=identity.country.value if identity.country else None,
+            year=_year(identity.begin.value if identity.begin else None),
+        )
+        sources = _sources(identity.name.sources)
+
+    return CatalogEntityFacts(
+        entity=entity,
+        sources=sources,
+        relations=tuple(_catalog_relation(relation) for relation in dossier.relations),
+        credits=tuple(
+            CatalogCredit(c.name, c.role, c.scope.value, _sources(c.sources), c.detail)
+            for c in dossier.credits
+        ),
+        tags=tuple(
+            CatalogTag(t.name, t.kind.value, t.scope.value, _sources(t.sources), t.context_url)
+            for t in dossier.tags
+        ),
+        listeners=tuple(
+            CatalogListeners(m.value, m.scope.value, _sources(m.sources))
+            for m in dossier.metrics
+            if m.kind is MetricKind.LISTENERS
+        ),
+    )
+
+
+def _catalog_relation(relation: Relation) -> CatalogRelation:
+    target = relation.target
+    return CatalogRelation(
+        kind=relation.kind.value,
+        target=CatalogEntity(
+            CatalogEntityType(target.type.value),
+            target.name,
+            ids=tuple(CatalogId(kind.value, value) for kind, value in target.ids.items()),
+            url=target.url,
+            artist=target.artist,
+            year=_year(target.date),
+        ),
+        scope=relation.scope.value,
+        sources=_sources(relation.sources),
+        note=relation.note,
+        similarity=tuple(
+            CatalogSimilarity(
+                CatalogSource(item.provenance.source, item.provenance.url), item.score, item.rank
+            )
+            for item in relation.similarity_observations
+        ),
+    )
 
 
 def _tags(dossier: Dossier) -> dict[str, tuple[str, ...]]:

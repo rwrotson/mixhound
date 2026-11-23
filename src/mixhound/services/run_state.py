@@ -6,7 +6,12 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from uuid import UUID
 
-from mixhound.models.domain import DiscoveryRun, DiscoveryTrack, RunMetrics
+from mixhound.models.domain import (
+    DiscoveryResearchResult,
+    DiscoveryRun,
+    DiscoveryTrack,
+    RunMetrics,
+)
 from mixhound.models.state import RunProgress
 from mixhound.services.errors import MixhoundError
 from mixhound.services.evidence import Rejection
@@ -140,6 +145,20 @@ class RunState:
     research_started: float | None = None
     # Each agent call's usage by label.
     usage: dict[str, LlmUsage] = field(default_factory=dict)
+    # The failure code that cut the research off and where the results stand in from instead;
+    # None for a research that answered. The first cut-off wins.
+    stopped: tuple[str, str] | None = None
+    # The candidate pool, which a research cut off before any note falls back to.
+    pool: list[dict[str, object]] = field(default_factory=list)
+    # The results under verification, which a later failure still keeps as unverified leads.
+    salvage: DiscoveryResearchResult | None = None
+
+    def stop_early(self, code: str, source: str) -> None:
+        """Mark the run partial: `code` cut its research off and `source` stands in for it."""
+        self.run.partial = True
+        self.detail = code
+        if self.stopped is None:
+            self.stopped = (code, source)
 
     def check(self) -> None:
         """Stop the run between steps once it was cancelled."""

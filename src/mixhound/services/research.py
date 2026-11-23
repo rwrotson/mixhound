@@ -27,6 +27,7 @@ from mixhound.services.evidence import merge_outputs, noted_output
 from mixhound.services.listening import followup_prompt, missing_links, proposed_links
 from mixhound.services.preparation import Preparation
 from mixhound.services.run_state import RESEARCH_STAGE, RunState
+from mixhound.services.salvage import NOTES_SOURCE
 from mixhound.services.skills import (
     LINK_SEARCH_SKILL,
     ORCHESTRATION_SKILL,
@@ -87,13 +88,19 @@ class ResearchError(MixhoundError):
     """An agent call failed; `code` names the reason."""
 
     def __init__(
-        self, code: str, detail: str = "", notes: list[ResearchCandidate] | None = None
+        self,
+        code: str,
+        detail: str = "",
+        notes: list[ResearchCandidate] | None = None,
+        described: list[tuple[str, str, str | None]] | None = None,
     ) -> None:
         super().__init__(code)
         self.code = code
         self.detail = detail
         # Candidate notes the research recorded before it was stopped.
         self.notes = notes or []
+        # Recordings it looked up in the catalogs, as (artist, title, version).
+        self.described = described or []
 
 
 class ResearchAgents(Protocol):
@@ -194,8 +201,7 @@ class ResearchSteps:
             error.code,
             len(partial.candidates),
         )
-        state.run.partial = True
-        state.detail = error.code
+        state.stop_early(error.code, NOTES_SOURCE)
         return partial
 
     async def profile(
@@ -246,8 +252,7 @@ class ResearchSteps:
                 error.code,
                 len(partial.candidates),
             )
-            state.run.partial = True
-            state.detail = error.code
+            state.stop_early(error.code, NOTES_SOURCE)
             output = partial
         finally:
             metrics.seconds = round(time.monotonic() - started, 2)

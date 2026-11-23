@@ -14,7 +14,7 @@ dependencies = [
     "anthropic>=2.11.0",
     "anyio>=4.16.0",
     "claude-agent-sdk>=0.2.186",
-    "deadwax @ git+https://github.com/rwrotson/deadwax@v0.1.0",
+    "deadwax @ git+https://github.com/rwrotson/deadwax@v0.2.0",
     "fastapi>=0.120.0",
     "httpx>=0.28.1",
     "httpx2>=2.16.2",
@@ -70,6 +70,9 @@ constraint-dependencies = [
 [tool.uv.build-backend]
 module-name = "mixhound"
 module-root = "src"
+
+[tool.uv.sources]
+deadwax = { git = "https://github.com/rwrotson/deadwax", tag = "v0.2.0" }
 
 
 # PYTEST -----------------------------------------------------------------------

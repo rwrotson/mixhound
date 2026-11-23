@@ -26,7 +26,7 @@ from mixhound.models.research import (
     ResearchSummary,
     ScoreChange,
 )
-from mixhound.services.ports import SearchHit
+from mixhound.services.ports import CatalogRecording, SearchHit
 from mixhound.services.research import AgentCall, Effort, ResearchError
 from mixhound.tools.deps import Toolbox, ToolDeps
 from tests.fakes import FakeCatalog, FakeFetch
@@ -63,10 +63,12 @@ class PricedModel(FunctionModel):
 
 
 def agents(
-    model: Model, *, search: FakeSearch | None = None
+    model: Model, *, search: FakeSearch | None = None, catalog: FakeCatalog | None = None
 ) -> tuple[PydanticResearchAgents, FakeModels]:
     models = FakeModels(model)
-    toolbox = Toolbox(FakeFetch({}), FakeCatalog(), search or FakeSearch([SearchHit("T", "u")]))
+    toolbox = Toolbox(
+        FakeFetch({}), catalog or FakeCatalog(), search or FakeSearch([SearchHit("T", "u")])
+    )
     return PydanticResearchAgents(models, toolbox), models
 
 
@@ -170,6 +172,27 @@ async def test_timeout_keeps_the_notes_written_so_far() -> None:
     assert '"Noted"' in state.answers["research"]
     assert [json.loads(note)["title"] for note in state.notes["research"]] == ["Noted"]
     assert state.usage["research"].turns == 1
+
+
+async def test_failure_carries_the_recordings_the_call_looked_up() -> None:
+    described: tuple[str, dict[str, object]] = (
+        "describe_recording",
+        {"artist": "Low", "title": "Words"},
+    )
+
+    async def stall(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        if len(messages) > 1:
+            await asyncio.sleep(5)
+        return tools(described)(info)
+
+    catalog = FakeCatalog({("Low", "Words"): CatalogRecording(artist="Low", title="Words")})
+    runner, _ = agents(FunctionModel(stall), catalog=catalog)
+
+    with pytest.raises(ResearchError) as caught:
+        await runner.research(run_state().state, call(seconds=0.2), "Find recordings.")
+
+    assert caught.value.notes == []
+    assert caught.value.described == [("Low", "Words", None)]
 
 
 async def test_request_limit_stops_the_call() -> None:

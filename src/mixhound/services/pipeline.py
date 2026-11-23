@@ -1,6 +1,6 @@
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Coroutine
 from typing import Literal
 
 from mixhound.memory.context import RunHistory
@@ -29,6 +29,7 @@ from mixhound.services.listening import missing_links
 from mixhound.services.preparation import Preparation, lead_artists
 from mixhound.services.research import ResearchError, ResearchSteps
 from mixhound.services.run_state import RESEARCH_STAGE, RunCancelledError, RunState
+from mixhound.services.salvage import SALVAGE_SOURCE, partial_message, salvaged_output
 from mixhound.services.seed import Seeder
 from mixhound.services.strategies import STRATEGIES
 from mixhound.services.verification import ResultVerifier, promote_album_sources
@@ -86,12 +87,14 @@ class ResearchPipeline:
             preparation = await self._prepare(state, exclusions)
         output: ResearchOutput
         if run.input.settings.parallel_strategies:
-            output = await self.steps.research_strategies(state, session, preparation, history)
+            output = await _salvaging(
+                state, self.steps.research_strategies(state, session, preparation, history)
+            )
         else:
             with state.enter("context"):
                 prompt, exclusions = build_context(run, history, preparation)
             with state.enter(RESEARCH_STAGE):
-                output = await self.steps.research(state, prompt)
+                output = await _salvaging(state, self.steps.research(state, prompt))
         await self.finalize(state, output, preparation, exclusions)
 
     async def _agentic(self, state: RunState, history: RunHistory) -> None:
@@ -105,10 +108,14 @@ class ResearchPipeline:
                 state.exclusions,
                 RunServices(self.seeder, self.verifier, self.audio_matcher, self.steps),
             )
+            # The workspace's pool grows as the orchestrator looks references up.
+            state.pool = workspace.preparation.pool
         with state.enter("context"):
             prompt, exclusions = build_context(run, history)
         with state.enter(RESEARCH_STAGE):
-            output = await self._orchestrate(state, prompt + ORCHESTRATION_NOTE, workspace)
+            output = await _salvaging(
+                state, self._orchestrate(state, prompt + ORCHESTRATION_NOTE, workspace)
+            )
         await self.finalize(
             state, output, workspace.preparation, exclusions, complete=workspace.complete
         )
@@ -126,8 +133,7 @@ class ResearchPipeline:
             if not workspace.delegated or state.cancelled():
                 raise
             log.warning("discovery_orchestrator_cut_off run=%s code=%s", state.run.id, error.code)
-            state.run.partial = True
-            state.detail = error.code
+            state.stop_early(error.code, "the strategy researches it delegated")
             own = ResearchOutput(sonic_profile=SonicProfile(), candidates=[])
         if not workspace.delegated:
             return own
@@ -148,7 +154,7 @@ class ResearchPipeline:
         `complete` fills reference facts the research skipped before the audio comparison.
         """
         run = state.run
-        result = research_result(output, run.input)
+        result = state.salvage = research_result(output, run.input)
         state.metrics.candidates = len(result.results) + len(result.unverified_leads)
         state.metrics.sonic_evidence = sum(
             has_sonic_evidence(track) for track in result.results + result.unverified_leads
@@ -170,6 +176,7 @@ class ResearchPipeline:
             state.check,
         )
         state.metrics.pool_size = len(preparation.pool)
+        state.pool = preparation.pool
         state.focus_names = lead_artists(preparation.pool)
         return preparation
 
@@ -212,6 +219,52 @@ class ResearchPipeline:
             state.rejections += publish_result(result, run_input, state.confirmed)
 
 
+async def _salvaging(
+    state: RunState, research: Coroutine[object, object, ResearchOutput]
+) -> ResearchOutput:
+    """A research's answer; one that failed without usable notes falls back to the recordings
+    it looked up and the catalog pool, which are then verified like any answer.
+    """
+    try:
+        return await research
+    except ResearchError as error:
+        if state.cancelled():
+            raise
+        output = salvaged_output(error.code, error.described, state.pool)
+        if output is None:
+            raise
+        log.warning(
+            "discovery_salvaged_research run=%s code=%s described=%d candidates=%d",
+            state.run.id,
+            error.code,
+            len(error.described),
+            len(output.candidates),
+        )
+        state.stop_early(error.code, SALVAGE_SOURCE)
+        return output
+
+
+def _keep_salvage(state: RunState, code: str) -> None:
+    """Keep a failed run's results so far, or its catalog pool, as unverified leads."""
+    result = state.salvage
+    if result is None:
+        output = salvaged_output(code, [], state.pool)
+        if output is None:
+            return
+        result = research_result(output, state.run.input)
+    try:
+        screen_research_result(result, state.run.input, state.exclusions)
+    except Exception:
+        log.exception("discovery_salvage_screen_failed run=%s", state.run.id)
+    leads = result.results + result.unverified_leads
+    if not leads:
+        return
+    state.run.results = []
+    state.run.unverified_leads = leads
+    state.run.sonic_profile = result.sonic_profile
+    state.run.partial = True
+
+
 def _finish(state: RunState) -> dict[str, object]:
     """Complete the run's metrics and return its diagnostic."""
     run, metrics = state.run, state.metrics
@@ -239,7 +292,14 @@ def _finish(state: RunState) -> dict[str, object]:
         run.failure_message = (
             state.detail[:500] if state.detail else (run.failure_code or "Research failed")
         )
+        if run.partial:
+            run.failure_message += " Showing unverified partial results."
         diagnostic |= {"failure_code": run.failure_code, "detail": state.detail}
+    elif run.status == "completed" and state.stopped is not None:
+        code, source = state.stopped
+        run.failure_code = code
+        run.failure_message = partial_message(code, source)
+        diagnostic |= {"failure_code": code, "detail": state.detail}
     settings = run.input.settings
     return {
         "run_id": str(run.id),
@@ -271,3 +331,4 @@ def _record_failure(state: RunState, error: BaseException) -> None:
     state.run.status = status
     if code is not None:
         state.run.failure_code = code
+        _keep_salvage(state, code)

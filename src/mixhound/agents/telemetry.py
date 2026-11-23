@@ -33,6 +33,21 @@ def history_chars(messages: Sequence[ModelMessage]) -> int:
     return total
 
 
+async def _before_request(
+    ctx: RunContext[ToolDeps], request_context: ModelRequestContext
+) -> ModelRequestContext:
+    """Log a request as it starts, so one that never answers shows in the log."""
+    deps = ctx.deps
+    log.info(
+        "llm_request_started",
+        run_id=str(deps.state.run.id),
+        call=deps.call.label,
+        step=ctx.run_step,
+        messages=len(request_context.messages),
+    )
+    return request_context
+
+
 async def _after_request(
     ctx: RunContext[ToolDeps], *, request_context: ModelRequestContext, response: ModelResponse
 ) -> ModelResponse:
@@ -74,8 +89,12 @@ async def _after_tool(
 
 
 def telemetry() -> Hooks[ToolDeps]:
-    """Hooks that log each model request's tokens and history size and each tool result's size."""
-    return Hooks(after_model_request=_after_request, after_tool_execute=_after_tool)
+    """Hooks that log each model request's start, tokens and history size, and tool results."""
+    return Hooks(
+        before_model_request=_before_request,
+        after_model_request=_after_request,
+        after_tool_execute=_after_tool,
+    )
 
 
 def call_usage(usage: RunUsage, deps: ToolDeps) -> LlmUsage:

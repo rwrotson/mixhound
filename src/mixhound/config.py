@@ -76,7 +76,7 @@ class DeadwaxSettings(BaseModel):
         default=30.0, gt=0, description="Seconds one deadwax source may take"
     )
     sources: list[str] | None = Field(
-        default=None, description="Sources deadwax may ask; unset uses deadwax defaults"
+        default=None, description="Sources deadwax may ask; unset uses mixhound catalog defaults"
     )
     cache_enabled: bool = Field(default=True, description="Cache deadwax responses on disk")
     lastfm_api_key: SecretStr | None = Field(default=None, description="Last.fm API key")
@@ -134,6 +134,14 @@ class LlmSettings(BaseModel):
         description=(
             "Output token ceiling of one response, reasoning included, for models other than "
             "claude-code:; unset keeps the provider default"
+        ),
+    )
+    request_timeout: float = Field(
+        default=180.0,
+        gt=0,
+        description=(
+            "Seconds one request to a model other than claude-code: may take, reading the whole"
+            " response included; a request that runs out is retried once"
         ),
     )
     claude_cli_path: Path | None = Field(

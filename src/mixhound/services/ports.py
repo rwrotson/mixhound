@@ -1,5 +1,6 @@
 from collections.abc import Callable, Coroutine, Mapping
 from dataclasses import dataclass, field
+from enum import StrEnum
 from typing import Literal, Protocol
 from uuid import UUID
 
@@ -69,6 +70,112 @@ class DossierFact:
     url: str | None = None
 
 
+class CatalogEntityType(StrEnum):
+    """Kind of entity named by catalog evidence."""
+
+    RECORDING = "recording"
+    RELEASE = "release"
+    ARTIST = "artist"
+    LABEL = "label"
+    WORK = "work"
+    MIX = "mix"
+    BROADCAST = "broadcast"
+    CHART = "chart"
+
+
+@dataclass(frozen=True)
+class CatalogId:
+    """External identifier and the namespace in which it identifies an entity."""
+
+    namespace: str
+    value: str
+
+
+@dataclass(frozen=True)
+class CatalogEntity:
+    """Named entity with catalog IDs and the performing artist when reported."""
+
+    kind: CatalogEntityType
+    name: str
+    ids: tuple[CatalogId, ...] = ()
+    url: str | None = None
+    artist: str | None = None
+    country: str | None = None
+    year: int | None = None
+
+
+@dataclass(frozen=True)
+class CatalogSource:
+    """Catalog and optional page where a fact was found."""
+
+    name: str
+    url: str | None = None
+
+
+@dataclass(frozen=True)
+class CatalogSimilarity:
+    """Original score and one-based rank on a single source's scale."""
+
+    source: CatalogSource
+    score: float | None
+    rank: int
+
+
+@dataclass(frozen=True)
+class CatalogRelation:
+    """Sourced connection to another entity, with its original scope and observations."""
+
+    kind: str
+    target: CatalogEntity
+    scope: str
+    sources: tuple[CatalogSource, ...]
+    note: str | None = None
+    similarity: tuple[CatalogSimilarity, ...] = ()
+
+
+@dataclass(frozen=True)
+class CatalogCredit:
+    """Person or group credited for a role on the recording or its release."""
+
+    name: str
+    role: str
+    scope: str
+    sources: tuple[CatalogSource, ...]
+    detail: str | None = None
+
+
+@dataclass(frozen=True)
+class CatalogTag:
+    """Sourced genre, style, or other tag with its original scope."""
+
+    name: str
+    kind: str
+    scope: str
+    sources: tuple[CatalogSource, ...]
+    context_url: str | None = None
+
+
+@dataclass(frozen=True)
+class CatalogListeners:
+    """Number of listeners reported by a source for the given scope."""
+
+    count: float
+    scope: str
+    sources: tuple[CatalogSource, ...]
+
+
+@dataclass(frozen=True)
+class CatalogEntityFacts:
+    """Structured evidence from a single catalog lookup."""
+
+    entity: CatalogEntity
+    sources: tuple[CatalogSource, ...]
+    relations: tuple[CatalogRelation, ...] = ()
+    credits: tuple[CatalogCredit, ...] = ()
+    tags: tuple[CatalogTag, ...] = ()
+    listeners: tuple[CatalogListeners, ...] = ()
+
+
 @dataclass(frozen=True)
 class CatalogRecording:
     """What the catalogs know about one recording, gathered in one request."""
@@ -88,6 +195,7 @@ class CatalogRecording:
     previews: tuple[Preview, ...] = ()
     leads: tuple[CatalogLead, ...] = ()
     facts: tuple[DossierFact, ...] = ()
+    entity_facts: CatalogEntityFacts | None = None
 
     @property
     def confirmed(self) -> bool:
@@ -116,6 +224,14 @@ class TrackCatalog(Protocol):
 
     async def links(self, url: str) -> CatalogRecording | None:
         """Return identity and service links of the recording behind one of its pages."""
+        ...
+
+
+class CatalogExplorer(Protocol):
+    """Looks up one artist, label, release, or recording with bounded relation fan-out."""
+
+    async def explore(self, entity: CatalogEntity) -> CatalogEntityFacts | None:
+        """Return evidence for one entity, without recursively following its relations."""
         ...
 
 

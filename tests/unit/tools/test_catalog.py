@@ -15,13 +15,16 @@ async def test_describe_asks_the_candidate_profile() -> None:
 
     assert text.startswith("Recording: Low — Words")
     assert catalog.calls == [("candidate", "Low", "Words", "live", None)]
+    assert deps.described == [("Low", "Words", "live")]
 
 
 async def test_describe_reports_unknown_and_unavailable() -> None:
-    unknown = await describe_recording(context(tool_deps()), "Low", "Nope")
+    deps = tool_deps()
+    unknown = await describe_recording(context(deps), "Low", "Nope")
     down = await describe_recording(context(tool_deps(catalog=FakeCatalog(down=True))), "A", "B")
 
     assert unknown == "No catalog knows Low — Nope."
+    assert deps.described == []
     assert down == "The music catalogs are unavailable right now."
 
 

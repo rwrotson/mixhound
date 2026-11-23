@@ -8,6 +8,7 @@ from pydantic_ai.exceptions import (
     ModelOverloadedError,
     ModelQuotaExceededError,
     ModelRateLimitError,
+    ModelRequestTimeout,
     OutputTokenLimitExceeded,
     RunTimedOut,
     UnexpectedModelBehavior,
@@ -22,6 +23,7 @@ from mixhound.agents.failures import classify_failure, failure_code
     ("error", "code"),
     [
         (TimeoutError(), "timeout"),
+        (ModelRequestTimeout("m", 180), "request_timeout"),
         (RunTimedOut("deadline"), "timeout"),
         (BudgetExceededError("cap"), "budget_exceeded"),
         (UsageLimitExceeded("requests"), "limit_reached"),

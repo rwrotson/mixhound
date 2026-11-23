@@ -5,6 +5,9 @@ import httpx
 import pytest
 from deadwax import (
     AdapterError,
+    AlbumQuery,
+    ArtistIdentity,
+    ArtistQuery,
     Capability,
     Credit,
     Deadwax,
@@ -15,21 +18,26 @@ from deadwax import (
     EntityType,
     ErrorKind,
     ExternalId,
-    Identity,
     IdKind,
+    LabelIdentity,
     Link,
     LinkTarget,
-    LookupConfig,
+    Metric,
+    MetricKind,
     Provenance,
-    Query,
+    RecordIdentity,
     Relation,
     RelationKind,
     Request,
     Scope,
+    SimilarityObservation,
     Sourced,
     Tag,
+    TagKind,
     Text,
     TextKind,
+    TrackQuery,
+    UnresolvedQuery,
 )
 from pydantic import SecretStr
 
@@ -42,7 +50,20 @@ from mixhound.infrastructure.catalogs.deadwax import (
     open_catalog,
     recording,
 )
-from mixhound.services.ports import CatalogLead, CatalogUnavailableError, DossierFact, Preview
+from mixhound.services.ports import (
+    CatalogCredit,
+    CatalogEntity,
+    CatalogEntityType,
+    CatalogId,
+    CatalogLead,
+    CatalogListeners,
+    CatalogSimilarity,
+    CatalogSource,
+    CatalogTag,
+    CatalogUnavailableError,
+    DossierFact,
+    Preview,
+)
 
 MB = "https://musicbrainz.org"
 
@@ -52,13 +73,13 @@ def by(*sources: str) -> list[Provenance]:
 
 
 def dossier(**facts: object) -> Dossier:
-    identity = Identity(
+    identity = RecordIdentity(
         artist=Sourced(value="Radiohead", sources=by("musicbrainz", "itunes", "lastfm")),
         title=Sourced(value="Reckoner", sources=by("musicbrainz", "itunes", "odesli")),
     )
     return Dossier.model_validate(
         {
-            "query": Query(kind=EntityKind.TRACK, artist="Radiohead", title="Reckoner"),
+            "query": TrackQuery(artist="Radiohead", title="Reckoner"),
             "identity": identity,
             "generated_at": datetime(2026, 11, 20, tzinfo=UTC),
             **facts,
@@ -105,7 +126,7 @@ def catalog(result: Dossier | Exception) -> tuple[DeadwaxCatalog, FakeClient]:
 def test_identity_is_confirmed_by_catalogs_that_matched_artist_and_title() -> None:
     found = recording(
         dossier(
-            identity=Identity(
+            identity=RecordIdentity(
                 artist=Sourced(value="Radiohead", sources=by("musicbrainz", "itunes", "lastfm")),
                 title=Sourced(value="Reckoner", sources=by("musicbrainz", "itunes", "odesli")),
                 date=Sourced(value="2007-10-10", sources=by("musicbrainz")),
@@ -143,7 +164,7 @@ def test_identity_is_confirmed_by_catalogs_that_matched_artist_and_title() -> No
 def test_a_recording_only_aggregators_know_is_not_confirmed() -> None:
     found = recording(
         dossier(
-            identity=Identity(
+            identity=RecordIdentity(
                 artist=Sourced(value="Radiohead", sources=by("lastfm", "odesli")),
                 title=Sourced(value="Reckoner", sources=by("lastfm", "odesli")),
                 date=Sourced(value="unknown", sources=by("lastfm")),
@@ -158,7 +179,7 @@ def test_a_recording_only_aggregators_know_is_not_confirmed() -> None:
 
 def test_a_dossier_without_an_artist_is_not_a_recording() -> None:
     assert (
-        recording(dossier(identity=Identity(title=Sourced(value="X", sources=by("itunes")))))
+        recording(dossier(identity=RecordIdentity(title=Sourced(value="X", sources=by("itunes")))))
         is None
     )
 
@@ -409,9 +430,17 @@ async def test_reference_asks_for_identity_tags_leads_and_previews() -> None:
     assert found is not None
     request = client.requests[0]
     assert request.facets == frozenset(
-        {Capability.IDENTITY, Capability.TAGS, Capability.RELATIONS, Capability.PREVIEWS}
+        {
+            Capability.IDENTITY,
+            Capability.TAGS,
+            Capability.RELATIONS,
+            Capability.PREVIEWS,
+            Capability.CREDITS,
+            Capability.METRICS,
+        }
     )
     assert request.tags_per_source == 8
+    assert isinstance(request.query, TrackQuery)
     assert request.query.title == "Reckoner (Remix)"
     assert request.query.ids == {IdKind.ISRC: "GBSTK0700005"}
     assert request.relations is not None
@@ -421,7 +450,13 @@ async def test_reference_asks_for_identity_tags_leads_and_previews() -> None:
         (RelationKind.SIMILAR_ARTIST_RECORDING, None, 16),
         (RelationKind.MEMBER, None, 6),
         (RelationKind.PROJECT, None, 6),
-        (RelationKind.ASSOCIATED, None, 6),
+        (RelationKind.ASSOCIATED, EntityType.ARTIST, 6),
+        (RelationKind.LABEL, None, 3),
+        (RelationKind.APPEARS_ON, None, 3),
+        (RelationKind.REMIX_OF, None, 3),
+        (RelationKind.COVER_OF, None, 3),
+        (RelationKind.SAMPLES, None, 5),
+        (RelationKind.COMPILATION, EntityType.RELEASE, 3),
     }
 
 
@@ -432,6 +467,7 @@ async def test_candidate_asks_for_links_and_descriptive_facets() -> None:
 
     request = client.requests[0]
     assert request.facets == CANDIDATE_FACETS
+    assert isinstance(request.query, TrackQuery)
     assert request.query.title == "Reckoner (Remix)"
     assert request.query.ids == {}
     assert request.relations is not None
@@ -446,12 +482,239 @@ async def test_links_start_from_the_page_url() -> None:
     assert found is not None
     request = client.requests[0]
     assert request.facets == LINK_FACETS
+    assert isinstance(request.query, UnresolvedQuery)
     assert request.query.url == "https://open.spotify.com/track/abc"
+
+
+@pytest.mark.parametrize(
+    "identity",
+    [
+        ArtistIdentity(name=Sourced(value="Radiohead", sources=by("musicbrainz"))),
+        LabelIdentity(name=Sourced(value="XL", sources=by("discogs"))),
+        RecordIdentity(
+            kind=EntityKind.ALBUM,
+            artist=Sourced(value="Radiohead", sources=by("musicbrainz")),
+            title=Sourced(value="In Rainbows", sources=by("musicbrainz")),
+        ),
+        RecordIdentity(artist=Sourced(value="Radiohead", sources=by("musicbrainz"))),
+    ],
+)
+async def test_links_returns_only_recordings(
+    identity: ArtistIdentity | LabelIdentity | RecordIdentity,
+) -> None:
+    adapter, _ = catalog(dossier(identity=identity))
+
+    assert await adapter.links("https://open.spotify.com/track/abc") is None
+
+
+def test_recording_preserves_merged_similarity_observations_in_source_order() -> None:
+    lastfm, lb = by("lastfm", "listenbrainz")
+    found = recording(
+        dossier(
+            relations=[
+                Relation(
+                    kind=RelationKind.SIMILAR,
+                    target=Entity(
+                        type=EntityType.RECORDING,
+                        name="Nude",
+                        artist="Radiohead",
+                        ids={IdKind.MUSICBRAINZ_RECORDING: "nude"},
+                    ),
+                    scope=Scope.RECORDING,
+                    sources=[lastfm, lb],
+                    similarity_observations=[
+                        SimilarityObservation(provenance=lastfm, score=0.0, rank=1),
+                        SimilarityObservation(provenance=lb, score=0.9123456789012, rank=4),
+                    ],
+                ),
+                Relation(
+                    kind=RelationKind.SIMILAR_ARTIST_RECORDING,
+                    target=Entity(
+                        type=EntityType.RECORDING, name="Black Swan", artist="Thom Yorke"
+                    ),
+                    scope=Scope.ARTIST,
+                    sources=[lb],
+                    similarity_observations=[SimilarityObservation(provenance=lb, rank=7)],
+                ),
+            ],
+        )
+    )
+
+    assert found is not None
+    assert found.entity_facts is not None
+    similar, radio = found.entity_facts.relations
+    assert similar.target.ids == (CatalogId("musicbrainz_recording", "nude"),)
+    assert similar.sources == tuple(CatalogSource(item.source, item.url) for item in (lastfm, lb))
+    lastfm_source, lb_source = similar.sources
+    assert similar.similarity == (
+        CatalogSimilarity(lastfm_source, 0.0, 1),
+        CatalogSimilarity(lb_source, 0.9123456789012, 4),
+    )
+    assert radio.similarity == (CatalogSimilarity(lb_source, None, 7),)
+
+
+async def test_explore_artist_preserves_country_year_styles_credits_and_listeners() -> None:
+    sources = by("lastfm")
+    adapter, client = catalog(
+        dossier(
+            identity=ArtistIdentity(
+                name=Sourced(value="Björk", sources=sources),
+                country=Sourced(value="IS", sources=by("musicbrainz")),
+                begin=Sourced(value="1965-11-21", sources=by("musicbrainz")),
+            ),
+            tags=[Tag(name="art pop", kind=TagKind.STYLE, scope=Scope.ARTIST, sources=sources)],
+            credits=[Credit(name="Björk", role="vocals", scope=Scope.ARTIST, sources=sources)],
+            metrics=[
+                Metric(kind=MetricKind.LISTENS, value=8000, scope=Scope.ARTIST, sources=sources),
+                Metric(kind=MetricKind.LISTENERS, value=1234, scope=Scope.ARTIST, sources=sources),
+            ],
+        )
+    )
+    target = CatalogEntity(
+        CatalogEntityType.ARTIST,
+        "Björk",
+        ids=(CatalogId("musicbrainz_artist", "bjork"), CatalogId("unknown", "ignore")),
+    )
+
+    found = await adapter.explore(target)
+
+    assert found is not None
+    assert found.entity == CatalogEntity(CatalogEntityType.ARTIST, "Björk", country="IS", year=1965)
+    provenance = (CatalogSource("lastfm", "https://lastfm.example/track"),)
+    assert found.credits == (CatalogCredit("Björk", "vocals", "artist", provenance),)
+    assert found.tags == (CatalogTag("art pop", "style", "artist", provenance),)
+    assert found.listeners == (CatalogListeners(1234, "artist", provenance),)
+    (request,) = client.requests
+    assert request.query == ArtistQuery(name="Björk", ids={IdKind.MUSICBRAINZ_ARTIST: "bjork"})
+    assert request.relations
+    assert all(limit.per_source <= 8 for limit in request.relations)
+
+
+@pytest.mark.parametrize(
+    ("target", "query", "result_kind"),
+    [
+        (
+            CatalogEntity(CatalogEntityType.RECORDING, "Reckoner", artist="Radiohead"),
+            TrackQuery(artist="Radiohead", title="Reckoner"),
+            EntityKind.TRACK,
+        ),
+        (
+            CatalogEntity(
+                CatalogEntityType.RELEASE,
+                "In Rainbows",
+                url="https://www.discogs.com/release/10",
+                ids=(CatalogId("discogs_release", "10"),),
+            ),
+            AlbumQuery(
+                title="In Rainbows",
+                url="https://www.discogs.com/release/10",
+                ids={IdKind.DISCOGS_RELEASE: "10"},
+            ),
+            EntityKind.ALBUM,
+        ),
+    ],
+)
+async def test_explore_release_or_recording_with_one_request(
+    target: CatalogEntity, query: TrackQuery | AlbumQuery, result_kind: EntityKind
+) -> None:
+    adapter, client = catalog(
+        dossier(
+            identity=RecordIdentity(
+                kind=result_kind,
+                artist=Sourced(value="Radiohead", sources=by("discogs")),
+                title=Sourced(value=target.name, sources=by("discogs")),
+            )
+        )
+    )
+
+    found = await adapter.explore(target)
+
+    assert found is not None
+    assert found.entity.kind is target.kind
+    assert found.entity.artist == "Radiohead"
+    (request,) = client.requests
+    assert request.query == query
+    assert request.relations
+    assert all(limit.per_source <= 6 for limit in request.relations)
+
+
+@pytest.mark.parametrize("kind", [CatalogEntityType.RECORDING, CatalogEntityType.RELEASE])
+async def test_explore_record_without_artist_or_url_ignores_the_title(
+    kind: CatalogEntityType,
+) -> None:
+    adapter, client = catalog(dossier())
+
+    assert await adapter.explore(CatalogEntity(kind, "Reckoner")) is None
+    assert not client.requests
+
+
+async def test_explore_does_not_replace_a_label_with_a_recording() -> None:
+    adapter, _ = catalog(dossier())
+
+    assert await adapter.explore(CatalogEntity(CatalogEntityType.LABEL, "XL")) is None
+
+
+async def test_explore_label_reads_real_hierarchy_and_caps_catalog_releases(tmp_path: Path) -> None:
+    routes = {
+        "/labels/5": {
+            "id": 5,
+            "name": "Label",
+            "parent_label": {"id": 6, "name": "Parent"},
+            "sublabels": [{"id": 7, "name": "Imprint"}],
+        },
+        "/labels/5/releases": {
+            "releases": [
+                {"id": i, "title": f"Album {i}", "artist": "Artist", "year": 2010}
+                for i in range(10, 21)
+            ]
+            + [{"id": 21, "title": "Uncredited"}],
+        },
+    }
+    paths: list[str] = []
+
+    def response(request: httpx.Request) -> httpx.Response:
+        assert request.url.host == "api.discogs.com"
+        paths.append(request.url.path)
+        return httpx.Response(200, json=routes[request.url.path])
+
+    config = lookup_config(DeadwaxSettings(sources=["discogs"], cache_enabled=False), tmp_path)
+    label = CatalogEntity(CatalogEntityType.LABEL, "Label", ids=(CatalogId("discogs_label", "5"),))
+    async with Deadwax(config, transport=httpx.MockTransport(response)) as client:
+        found = await DeadwaxCatalog(client).explore(label)
+
+    assert paths == ["/labels/5", "/labels/5/releases"]
+    assert found is not None
+    assert found.entity.ids == label.ids
+    parent, child, *releases = found.relations
+    assert (parent.kind, parent.target.name, parent.target.ids) == (
+        "parent_label",
+        "Parent",
+        (CatalogId("discogs_label", "6"),),
+    )
+    assert (child.kind, child.target.name, child.target.ids) == (
+        "sublabel",
+        "Imprint",
+        (CatalogId("discogs_label", "7"),),
+    )
+    assert len(releases) == 8
+    assert all(link.kind == "label_release" for link in releases)
+    assert all(
+        link.sources == (CatalogSource("discogs", "https://www.discogs.com/label/5"),)
+        for link in found.relations
+    )
+    assert releases[0].target == CatalogEntity(
+        CatalogEntityType.RELEASE,
+        "Album 10",
+        ids=(CatalogId("discogs_release", "10"),),
+        url="https://www.discogs.com/release/10",
+        artist="Artist",
+        year=2010,
+    )
 
 
 async def test_an_unknown_recording_is_none() -> None:
     missing = dossier(
-        identity=Identity(),
+        identity=RecordIdentity(),
         errors=[AdapterError(source="musicbrainz", kind=ErrorKind.NOT_FOUND, reason="no match")],
     )
 
@@ -463,7 +726,8 @@ async def test_an_unknown_recording_is_none() -> None:
 )
 async def test_a_failing_identity_source_makes_the_catalog_unavailable(kind: ErrorKind) -> None:
     failed = dossier(
-        identity=Identity(), errors=[AdapterError(source="musicbrainz", kind=kind, reason="down")]
+        identity=RecordIdentity(),
+        errors=[AdapterError(source="musicbrainz", kind=kind, reason="down")],
     )
 
     with pytest.raises(CatalogUnavailableError, match="MusicBrainz"):
@@ -493,9 +757,22 @@ def test_lookup_config_maps_settings_and_secrets(tmp_path: Path) -> None:
     assert config.sources.lastfm.api_key == SecretStr("lf")
     assert config.sources.spotify.client_id == SecretStr("id")
     assert config.sources.discogs.token is None
-    assert (
-        lookup_config(DeadwaxSettings(), tmp_path).default_sources == LookupConfig().default_sources
+    assert lookup_config(DeadwaxSettings(), tmp_path).default_sources == (
+        "musicbrainz",
+        "itunes",
+        "odesli",
+        "bandcamp",
+        "wikipedia",
+        "lastfm",
+        "discogs",
+        "listenbrainz",
+        "secondhandsongs",
+        "kexp",
+        "spotify",
+        "youtube",
+        "genius",
     )
+    assert lookup_config(DeadwaxSettings(sources=[]), tmp_path).default_sources == ()
 
 
 async def test_real_client_runs_offline_over_a_mock_transport(tmp_path: Path) -> None:

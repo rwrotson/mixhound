@@ -20,7 +20,7 @@ from mixhound.services.agentic import ORCHESTRATION_NOTE, AgenticWorkspace, Dele
 from mixhound.services.audio import AudioMatcher
 from mixhound.services.evidence import ResearchEvidenceError
 from mixhound.services.pages import PageInspector
-from mixhound.services.pipeline import ResearchPipeline
+from mixhound.services.pipeline import ResearchPipeline, _record_failure
 from mixhound.services.ports import CatalogPage, CatalogRecording
 from mixhound.services.research import AgentCall, ResearchError, ResearchSteps
 from mixhound.services.run_state import STAGE_ORDER, RunState
@@ -360,3 +360,106 @@ async def test_orchestrator_failure_without_kept_answers_fails_the_run(code: str
 
     assert state.run.status == "failed"
     assert state.run.failure_code == code
+
+
+async def test_research_cut_off_before_any_note_falls_back_to_what_it_looked_up() -> None:
+    state, session = run_state()
+    flow, _ = pipeline(
+        {
+            "research": ResearchError("request_timeout", described=[("Low", "Words", None)]),
+            "listening": LinkSearchOutput(links=[]),
+        }
+    )
+
+    diagnostic = await flow.execute(state, session, HISTORY)
+
+    run = state.run
+    assert run.status == "completed"
+    assert run.partial
+    assert run.failure_code == "request_timeout"
+    assert run.failure_message == (
+        "Research stopped early: the model stopped responding. Partial results from "
+        "recordings the research looked up and catalog leads, none of them researched."
+    )
+    tracks = run.results + run.unverified_leads
+    assert [(track.title, track.researched) for track in tracks] == [("Words", False)]
+    assert diagnostic["failure_code"] == "request_timeout"
+
+
+async def test_research_cut_off_with_notes_names_why_it_stopped() -> None:
+    state, session = run_state()
+    flow, _ = pipeline(
+        {
+            "research": ResearchError("budget_exceeded", notes=words().candidates),
+            "listening": LinkSearchOutput(links=[]),
+        }
+    )
+
+    await flow.execute(state, session, HISTORY)
+
+    run = state.run
+    assert (run.status, run.partial, run.failure_code) == ("completed", True, "budget_exceeded")
+    assert run.failure_message is not None
+    assert "the research's interim notes" in run.failure_message
+
+
+async def test_cancelled_research_offers_no_fallback() -> None:
+    state, session = run_state(cancelled=True)
+    flow, _ = pipeline({"research": ResearchError("timeout", described=[("Low", "Words", None)])})
+
+    await flow.execute(state, session, HISTORY)
+
+    assert state.run.status == "cancelled"
+    assert not state.run.partial
+    assert state.run.unverified_leads == []
+
+
+async def test_failure_after_research_keeps_its_results_as_unverified_leads(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    state, session = run_state()
+    flow, _ = pipeline({"research": words()})
+
+    async def broken(*_: object) -> None:
+        raise RuntimeError("catalog exploded")
+
+    monkeypatch.setattr(flow.verifier, "confirm_catalog", broken)
+
+    await flow.execute(state, session, HISTORY)
+
+    run = state.run
+    assert (run.status, run.failure_code, run.partial) == ("failed", "process_failure", True)
+    assert run.results == []
+    assert [track.title for track in run.unverified_leads] == ["Words"]
+    assert run.failure_message is not None
+    assert run.failure_message.endswith("Showing unverified partial results.")
+
+
+def test_failure_before_research_offers_the_catalog_pool() -> None:
+    state, _ = run_state()
+    state.pool = [{"artist": "Low", "title": "Words", "via": "lastfm similar track"}]
+    _record_failure(state, RuntimeError("boom"))
+
+    run = state.run
+    assert (run.status, run.partial) == ("failed", True)
+    assert [(track.title, track.researched) for track in run.unverified_leads] == [("Words", False)]
+
+
+def test_failure_without_anything_to_keep_is_not_partial() -> None:
+    state, _ = run_state()
+    _record_failure(state, RuntimeError("boom"))
+
+    assert (state.run.status, state.run.partial) == ("failed", False)
+
+
+def test_salvage_survives_a_screening_failure(monkeypatch: pytest.MonkeyPatch) -> None:
+    state, _ = run_state()
+    state.pool = [{"artist": "Low", "title": "Words"}]
+
+    def broken(*_: object) -> None:
+        raise ValueError("bad")
+
+    monkeypatch.setattr("mixhound.services.pipeline.screen_research_result", broken)
+    _record_failure(state, RuntimeError("boom"))
+
+    assert [track.title for track in state.run.unverified_leads] == ["Words"]

@@ -1,6 +1,8 @@
 from collections.abc import Mapping
 from typing import Literal
 
+import structlog
+from pydantic_ai.exceptions import ModelAPIError
 from pydantic_ai.models import Model, infer_model
 from pydantic_ai.models.fallback import FallbackModel
 from pydantic_ai.models.openrouter import OpenRouterModel
@@ -29,7 +31,17 @@ CLAUDE_SESSION_ENV = (
     "CLAUDE_EFFORT",
 )
 
+log = structlog.get_logger("mixhound.llm")
+
 type Effort = Literal["low", "medium", "high", "xhigh", "max", "ultra"]
+
+
+def _falls_back(error: Exception) -> bool:
+    """FallbackModel's default rule, logged: an API failure or a request past its deadline."""
+    if not isinstance(error, ModelAPIError):
+        return False
+    log.warning("llm_request_retried", model=error.model_name, error=str(error)[:300])
+    return True
 
 
 def _thinking(effort: Effort) -> ThinkingEffort:
@@ -50,16 +62,23 @@ class ModelFactory:
         return name or (self.llm.helper_model if helper else None) or self.llm.model
 
     def model(self, name: str | None = None, *, helper: bool = False) -> Model:
-        """Return the named model, else the configured (helper) default, with its fallback."""
+        """Return the named model, else the configured (helper) default, with its fallback.
+
+        A model other than claude-code: without a different fallback falls back to itself, so a
+        request that timed out or failed in its API is tried once more with a fresh deadline.
+        """
         name = self._name(name, helper=helper)
         if name not in self._models:
             primary = self._build(name)
             fallback = self.llm.fallback_model
-            self._models[name] = (
-                FallbackModel(primary, self._build(fallback))
-                if fallback is not None and fallback != name
-                else primary
-            )
+            if fallback is not None and fallback != name:
+                self._models[name] = FallbackModel(
+                    primary, self._build(fallback), fallback_on=_falls_back
+                )
+            elif not name.startswith(CLAUDE_CODE):
+                self._models[name] = FallbackModel(primary, primary, fallback_on=_falls_back)
+            else:
+                self._models[name] = primary
         return self._models[name]
 
     def settings(
@@ -69,12 +88,16 @@ class ModelFactory:
 
         A None effort keeps the model default. The output ceiling is explicit because provider
         defaults can be smaller than one high-effort reasoning pass; Claude Code sets its own.
+        The request deadline covers reading the whole response: a provider that answers 200 and
+        then keeps the connection alive without a body would otherwise hold the call until its
+        own time limit. Claude Code has its idle timeout instead.
         """
         settings = ModelSettings() if effort is None else ModelSettings(thinking=_thinking(effort))
-        if self.llm.max_tokens is not None and not self._name(name, helper=helper).startswith(
-            CLAUDE_CODE
-        ):
+        if self._name(name, helper=helper).startswith(CLAUDE_CODE):
+            return settings
+        if self.llm.max_tokens is not None:
             settings["max_tokens"] = self.llm.max_tokens
+        settings["request_timeout"] = self.llm.request_timeout
         return settings
 
     def _build(self, name: str) -> Model:

@@ -58,6 +58,9 @@ class ToolDeps:
     tool_calls: Counter[str] = field(default_factory=Counter)
     tool_chars: Counter[str] = field(default_factory=Counter)
     failed_fetches: int = 0
+    # Recordings describe_recording found in a catalog, as (artist, title, version); a research
+    # cut off before it noted any candidate still offers them as unresearched leads.
+    described: list[tuple[str, str, str | None]] = field(default_factory=list)
     # The orchestrator's seeding, verification and delegation; None for the other agents.
     workspace: AgenticWorkspace | None = None
 

@@ -6,6 +6,7 @@ from pydantic_ai.exceptions import (
     ModelOverloadedError,
     ModelQuotaExceededError,
     ModelRateLimitError,
+    ModelRequestTimeout,
     OutputTokenLimitExceeded,
     UnexpectedModelBehavior,
     UsageLimitExceeded,
@@ -59,6 +60,8 @@ _UNAUTHORIZED = {401, 403}
 _NOT_FOUND = 404
 _LIMITED = {429, 529}
 _TYPED: tuple[tuple[type[Exception] | tuple[type[Exception], ...], str], ...] = (
+    # A model that stopped answering one request, as opposed to the call running out of time.
+    (ModelRequestTimeout, "request_timeout"),
     (TimeoutError, "timeout"),
     (BudgetExceededError, "budget_exceeded"),
     (UsageLimitExceeded, "limit_reached"),
