@@ -9,6 +9,7 @@ from mixhound.services.graph.build import (
     LABEL,
     RECORDING,
     RELEASE,
+    SUPPORTED,
     admit,
     entity_ids,
     import_facts,
@@ -25,6 +26,7 @@ from mixhound.services.ports import (
 )
 
 MAX_LOOKUPS = 8
+EXPLICIT_LOOKUPS = 2
 NEGATIVE_LOOKUPS = 3
 EXPANSION_SECONDS = 20.0
 SECOND_WAVE = 2
@@ -58,6 +60,7 @@ class Expansion:
         self.answers: list[CatalogEntityFacts] = []
         self.positive = 0
         self.negative = 0
+        self.explicit = 0
         self.elapsed = 0.0
         self.pending: dict[str, str] = {}
         for reference in references:
@@ -179,12 +182,17 @@ class Expansion:
         check: Callable[[], None],
         *,
         negative: bool,
+        explicit: bool = False,
     ) -> CatalogEntityFacts | None:
         query = lookup_key(entity)
         loop = asyncio.get_running_loop()
         end = min(deadline, loop.time() + EXPANSION_SECONDS - self.elapsed)
-        quota_used = self.negative if negative else self.positive
-        quota = self.reserve if negative else MAX_LOOKUPS - self.reserve
+        if explicit:
+            quota_used, quota = self.explicit, EXPLICIT_LOOKUPS
+        elif negative:
+            quota_used, quota = self.negative, self.reserve
+        else:
+            quota_used, quota = self.positive, MAX_LOOKUPS - self.reserve - EXPLICIT_LOOKUPS
         if (
             self.explorer is None
             or quota_used >= quota
@@ -194,7 +202,9 @@ class Expansion:
             return None
         check()
         self.attempted.add(query)
-        if negative:
+        if explicit:
+            self.explicit += 1
+        elif negative:
             self.negative += 1
         else:
             self.positive += 1
@@ -208,6 +218,22 @@ class Expansion:
         finally:
             self.elapsed += loop.time() - start
         return answer
+
+    async def expand_one(self, key: str, deadline: float, check: Callable[[], None]) -> str | None:
+        """Request evidence for one known node and report how it went."""
+        check()
+        entity = self.graph.nodes[key].entity
+        if entity.kind not in SUPPORTED:
+            return "This node type cannot be expanded in the catalogs."
+        if lookup_key(entity) in self.attempted:
+            return "This node has already been looked up."
+        handle = self.graph.handle(key)
+        if answer := await self._lookup(entity, deadline, check, negative=False, explicit=True):
+            current = self.graph.handles[handle]
+            if _confirmed(entity, answer) and self.add_facts(answer, current, current):
+                return None
+            return "The catalog did not confirm this node."
+        return "No catalog facts available within the remaining expansion budget."
 
     async def expand(
         self,
@@ -248,11 +274,7 @@ class Expansion:
             entity = self.graph.nodes[key].entity
             if (answer := await self._lookup(entity, deadline, check, negative=negative)) is None:
                 continue
-            confirmed = bool(
-                set(entity.ids).intersection(answer.entity.ids)
-                or (entity.url and any(source.url == entity.url for source in answer.sources))
-            )
-            if not confirmed:
+            if not _confirmed(entity, answer):
                 self.answers.append(answer)
                 continue
             if opened := self.add_facts(answer, key, key):
@@ -269,6 +291,13 @@ class Expansion:
                     self.graph.seeds[ref_id] = Seed(target, ref_id, 1, negative=True)
                     roots.append(target)
         return roots
+
+
+def _confirmed(entity: CatalogEntity, answer: CatalogEntityFacts) -> bool:
+    return answer.entity.kind is entity.kind and bool(
+        set(entity.ids).intersection(answer.entity.ids)
+        or (entity.url and any(source.url == entity.url for source in answer.sources))
+    )
 
 
 def _next_target(wave: int, subject: CatalogEntity, target: CatalogEntity) -> bool:

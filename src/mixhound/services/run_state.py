@@ -130,6 +130,7 @@ class RunState:
     # Artists of the candidate pool, whose paragraphs a shortened page keeps.
     focus_names: list[str] = field(default_factory=list)
     sparse: bool = False
+    web_discoveries: int = 0
     ingest_graph_page: Callable[[str, str], None] | None = None
     ingest_graph_recording: Callable[[CatalogRecording], None] | None = None
     # Condensed page texts by URL and the shortened text they were condensed from.

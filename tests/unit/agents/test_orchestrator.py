@@ -31,6 +31,10 @@ async def test_orchestrator_seeds_delegates_and_verifies_through_its_tools() -> 
             ("lookup_reference", {"reference_id": str(LOW.id)}),
             ("delegate_research", {"strategy": "traits", "profile": PROFILE}),
         ),
+        tools(
+            ("graph_neighbors", {"node": str(LOW.id), "kind": "credit"}),
+            ("expand", {"node": str(LOW.id)}),
+        ),
         tools(NOTE),
         tools(("verify_candidates", {"notes": [1]})),
         final(),
@@ -44,14 +48,17 @@ async def test_orchestrator_seeds_delegates_and_verifies_through_its_tools() -> 
     assert answer.candidates == [candidate(title="Noted")]
     assert "<catalog_facts" in seen[1]
     assert "Strategy traits kept 1 candidates" in seen[1]
-    assert "Noted #1 (1 noted)." in seen[2]
-    assert "#1 Fogh Depot" in seen[3]
-    assert "Noted: not confirmed by the catalogs." in seen[3]
-    assert "Clock: 0:00 of 10:00 used" in seen[3]
+    assert "No matching neighbors" in seen[2]
+    assert "Noted #1 (1 noted)." in seen[3]
+    assert "#1 Fogh Depot" in seen[4]
+    assert "Noted: not confirmed by the catalogs." in seen[4]
+    assert "Clock: 0:00 of 10:00 used" in seen[4]
     assert space.delegated == {"traits": DELEGATED}
     assert [agent_call.label for agent_call, _ in fake.calls] == ["traits"]
     assert state.answers["research"] == answer.model_dump_json()
     assert state.counts["research"] == (2, 1)
+    assert state.metrics.tool_calls["graph_neighbors"] == state.metrics.tool_calls["expand"] == 1
+    assert state.metrics.tool_chars["graph_neighbors"] > 0
 
 
 async def test_orchestrator_needs_web_search() -> None:

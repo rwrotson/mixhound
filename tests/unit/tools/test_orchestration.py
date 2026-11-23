@@ -11,9 +11,18 @@ from mixhound.services.agentic import (
 )
 from mixhound.services.audio_features import AudioFeatures
 from mixhound.services.evidence import candidate_key
+from mixhound.services.ports import (
+    CatalogEntity,
+    CatalogEntityFacts,
+    CatalogEntityType,
+    CatalogRecording,
+    CatalogRelation,
+    CatalogSource,
+)
 from mixhound.services.preparation import ReferenceFacts
 from mixhound.services.research import ResearchError
 from mixhound.tools.deps import Toolbox, ToolDeps
+from mixhound.tools.graph import GRAPH_LIMIT, expand, graph_neighbors
 from mixhound.tools.orchestration import (
     NOT_AGENTIC,
     _candidate_text,
@@ -49,10 +58,25 @@ async def test_tools_need_an_agentic_run() -> None:
     ctx = context(tool_deps())
 
     assert await lookup_reference(ctx, str(LOW.id)) == NOT_AGENTIC
+    assert await graph_neighbors(ctx, str(LOW.id)) == NOT_AGENTIC
+    assert await expand(ctx, str(LOW.id)) == NOT_AGENTIC
     assert await verify_candidates(ctx, [1]) == NOT_AGENTIC
     profile = SonicProfile()
     assert await delegate_research(ctx, "traits", profile) == NOT_AGENTIC
     assert tool_deps().cap("lookup_reference") == 0
+
+
+async def test_graph_tools_share_a_run_cap_including_invalid_nodes() -> None:
+    tool, space = deps()
+    ctx = context(tool)
+    for _ in range(7):
+        assert "Unknown graph node" in await graph_neighbors(ctx, "unknown")
+        assert "Unknown graph node" in await expand(ctx, "unknown")
+    another_ctx = context(ToolDeps(space.state, tool.call, tool.toolbox, workspace=space))
+    await lookup_reference(another_ctx, str(LOW.id))
+    assert "No matching neighbors" in await graph_neighbors(another_ctx, str(LOW.id), "credit")
+    assert await expand(ctx, str(LOW.id)) == GRAPH_LIMIT
+    assert await graph_neighbors(another_ctx, str(LOW.id)) == GRAPH_LIMIT
 
 
 async def test_lookup_reference_frames_catalog_facts_and_leads() -> None:
@@ -70,6 +94,31 @@ async def test_lookup_reference_frames_catalog_facts_and_leads() -> None:
     assert (
         await lookup_reference(ctx, "nope") == "No positive or negative reference has the ID nope."
     )
+
+
+async def test_lookup_reference_exposes_a_browsable_handle_for_a_graph_lead() -> None:
+    recording = CatalogEntityType.RECORDING
+    source = CatalogSource("discogs")
+    ref = CatalogEntity(recording, LOW.title, artist=LOW.artist)
+    lead = CatalogEntity(recording, "Echo", artist="Duster")
+    facts = CatalogEntityFacts(
+        ref, (source,), (CatalogRelation("similar", lead, "recording", (source,)),)
+    )
+    catalog = FakeCatalog(
+        {
+            (LOW.artist, LOW.title): CatalogRecording(
+                LOW.artist, LOW.title, confirmed_by=("discogs",), entity_facts=facts
+            )
+        }
+    )
+    tool, space = deps(catalog=catalog)
+    ctx = context(tool)
+    text = await lookup_reference(ctx, str(LOW.id))
+    report = await space.lookup_reference(LOW)
+    key = next(item["node"] for item in report.leads if item["title"] == "Echo")
+    assert isinstance(key, str)
+    assert f"[{key}] Duster — Echo" in text
+    assert "← similar" in await graph_neighbors(ctx, key, "similar")
 
 
 async def test_lookup_reference_is_capped_by_the_reference_count() -> None:

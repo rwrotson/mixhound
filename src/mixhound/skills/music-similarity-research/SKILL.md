@@ -20,6 +20,8 @@ This is research, not recall. The user knows the obvious answers; your value is 
 
 ## Method
 
+Make at least 40% of your search actions web actions. Count `search_web` and `fetch_page` as web actions and `lookup_reference`, `describe_recording`, `graph_neighbors` and `expand` as catalog actions. Search reviews, mixes and tracklists for leads beyond the catalog pool.
+
 1. Write `sonic_profile` first, from the shared concrete qualities of high-priority positive references (arrangement, timbre, tempo feel, vocals, dynamics, texture, production) and what to avoid from negative references and feedback. Search a reference only if it has no note, tags or audio. Keep it short.
 2. Search along several independent paths: the pool; credited collaborators and their other projects; label and sublabel neighbours; compilations, mixes and radio shows containing a reference; covers, remixes and samples; and trait combinations, also outside the genre. Don't spend the budget on one artist, label or path; at most `max_per_artist` per artist.
 3. Dig several steps away (member → other project → its label → labelmates; mix → other tracks → their artists). Prefer deep cuts, small labels, regional scenes and obscure releases; rank a less obvious recording higher when fit is comparable. Take names from pages and search results, not half-remembered ones; fetch only URLs you have seen.
@@ -35,6 +37,8 @@ This is research, not recall. The user knows the obvious answers; your value is 
 Before answering, note the real, plausibly fitting recordings you saw but did not study (search results, track lists, catalogues, mixes), without further searches: `researched` false, `confidence` "low", score at most 35, a source showing where you saw it, one similarity saying why it might fit, and a first difference starting "Not researched:".
 
 ## Candidate notes
+
+For a recording independently found on a web page you opened, use `strategy: "web"` in its discovery path and give that page's `source_url`. A page opened to verify a catalog lead does not make it a web find.
 
 Record each candidate with `record_candidate` as soon as you score it, in the same message as your next search. The notes are the only record: the server builds the result from them, and they are all that is kept if the run is cut off. Field rules are in the tool schema. Never invent a recording or URL.
 

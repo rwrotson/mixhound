@@ -74,6 +74,10 @@ def _remap(graph: Graph, old: str, new: str) -> None:
         return
     retired = graph.nodes.pop(old)
     node = graph.nodes[new]
+    node.handle = node.handle or retired.handle
+    for handle, key in graph.handles.items():
+        if key == old:
+            graph.handles[handle] = new
     node.audio = node.audio or retired.audio
     node.listeners = node.listeners if node.listeners is not None else retired.listeners
     for (left, kind, right), evidence in list(graph.edges.items()):

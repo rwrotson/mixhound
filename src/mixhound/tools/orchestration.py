@@ -43,7 +43,9 @@ def _reference_text(report: ReferenceReport) -> str:
     if report.facts.audio is not None:
         lines.append(f"Measured audio: {json.dumps(report.facts.audio.describe())}")
     lines.append(f"New candidate pool leads ({len(report.leads)}):")
-    lines.extend(f"- {compact_lead(lead)}" for lead in report.leads)
+    for lead in report.leads:
+        handle = f"[{lead['node']}] " if lead.get("node") else ""
+        lines.append(f"- {handle}{compact_lead(lead)}")
     return wrap(CATALOG_FACTS, "\n".join(lines))
 
 

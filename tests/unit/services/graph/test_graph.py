@@ -2,12 +2,14 @@ import asyncio
 from dataclasses import replace
 
 import pytest
+from tests.support.agentic import LOW, workspace
 
 from mixhound.models.domain import DiscoveryReference
 from mixhound.services.graph import build
+from mixhound.services.graph.browse import MAX_GRAPH_TEXT, neighbors
 from mixhound.services.graph.build import ARTIST, LABEL, RECORDING, RELEASE, admit, import_facts
 from mixhound.services.graph.expand import Expansion
-from mixhound.services.graph.model import Graph, Seed
+from mixhound.services.graph.model import Evidence, Graph, Seed
 from mixhound.services.graph.rank import _transitions, rank
 from mixhound.services.graph.traits import aggregate_traits, catalog_traits, page_traits
 from mixhound.services.ports import (
@@ -25,6 +27,7 @@ from mixhound.services.ports import (
     CatalogText,
     CatalogUnavailableError,
 )
+from mixhound.services.salvage import salvaged_output
 
 DISCOGS = CatalogSource("discogs", "https://www.discogs.com/release/10")
 LASTFM = CatalogSource("lastfm")
@@ -46,6 +49,8 @@ def test_namesakes_and_confirmed_identity_promotion() -> None:
     assert one
     assert two
     assert unresolved
+    one_handle, two_handle = graph.handle(one), graph.handle(two)
+    assert one_handle != two_handle
     seed = CatalogEntity(RECORDING, "Ink", artist="Origin")
     root = admit(graph, seed, "seed")
     assert root
@@ -60,6 +65,7 @@ def test_namesakes_and_confirmed_identity_promotion() -> None:
         ),
     )
     mention = next(right for left, kind, right in graph.edges if kind == "associated")
+    mention_handle = graph.handle(mention)
     assert (
         admit(
             graph,
@@ -71,6 +77,13 @@ def test_namesakes_and_confirmed_identity_promotion() -> None:
         == one
     )
     assert graph.nodes[one].entity.ids == (discogs, *a.ids)
+    assert graph.resolve(mention_handle) == graph.resolve(one_handle) == one
+    assert graph.resolve(two_handle) == two
+    assert f"→ associated · [{one_handle}] Echo (artist) · discogs" in neighbors(
+        graph, root, "associated"
+    )
+    assert "← associated" in neighbors(graph, one, None)
+    assert neighbors(graph, one, "credit") == "No matching neighbors are known."
     assert (root, "associated", one) in graph.edges
     assert two in graph.nodes
     assert unresolved in graph.nodes
@@ -246,12 +259,15 @@ async def test_cancellation_propagates_from_expansion() -> None:
     explorer = Explorer({})
     expansion = Expansion(explorer, [], [], ())
     entity = CatalogEntity(ARTIST, "hang")
+    key = admit(expansion.graph, entity, "cancel")
+    assert key is not None
     deadline = asyncio.get_running_loop().time() + 1
-    task = asyncio.create_task(expansion._lookup(entity, deadline, lambda: None, negative=False))
+    task = asyncio.create_task(expansion.expand_one(key, deadline, lambda: None))
     await asyncio.sleep(0)
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task
+    assert explorer.calls == ["hang"]
 
 
 async def test_two_waves_follow_discography_and_select_sourced_attributes() -> None:
@@ -377,9 +393,93 @@ async def test_negative_slots_stay_reserved_after_empty_negative_queue() -> None
             lambda: None,
             negative=False,
         )
-    assert explorer.calls == ["Example", *(f"Artist {index}" for index in range(5))]
-    assert expansion.positive == 5
+    assert explorer.calls == ["Example", *(f"Artist {index}" for index in range(3))]
+    assert expansion.positive == 3
     assert expansion.negative == 1
+    for index in range(3):
+        key = admit(expansion.graph, CatalogEntity(ARTIST, f"Explicit {index}"), "explicit")
+        assert key is not None
+        await expansion.expand_one(key, deadline, lambda: None)
+    assert explorer.calls[-2:] == ["Explicit 0", "Explicit 1"]
+    assert expansion.explicit == 2
+
+
+def test_neighbor_text_is_bounded() -> None:
+    graph = Graph()
+    root = admit(graph, CatalogEntity(LABEL, "Root"), "root")
+    assert root is not None
+    for index in range(12):
+        key = admit(graph, CatalogEntity(LABEL, f"{index} " + "Long " * 40), "target")
+        assert key is not None
+        build.connects(graph, root, key, "sublabel", Evidence("sublabel", "label", (DISCOGS,)))
+    assert len(neighbors(graph, root, None).splitlines()) <= 8
+    assert len(neighbors(graph, root, None)) <= MAX_GRAPH_TEXT
+
+
+@pytest.mark.parametrize("name", ["missing", "error", "hang"])
+async def test_explicit_lookup_failures_keep_the_known_node(name: str) -> None:
+    explorer = Explorer({})
+    expansion = Expansion(explorer, [], [], ())
+    key = admit(expansion.graph, CatalogEntity(LABEL, name), "subject")
+    assert key is not None
+    deadline = asyncio.get_running_loop().time() + 0.05
+    status = await expansion.expand_one(key, deadline, lambda: None)
+    assert status
+    assert "No catalog facts" in status
+    assert "already been looked up" in (
+        await expansion.expand_one(key, deadline, lambda: None) or ""
+    )
+    assert explorer.calls == [name]
+    assert key in expansion.graph.nodes
+
+
+async def test_parallel_expansion_refreshes_the_partial_result_pool_once() -> None:
+    space, _, _ = workspace()
+    label = CatalogEntity(LABEL, "Small Label", (CatalogId("discogs_label", "1"),))
+    song = CatalogEntity(RECORDING, "New Track", artist="New Artist")
+    explorer = Explorer(
+        {
+            label.name: CatalogEntityFacts(
+                label, (DISCOGS,), (_relation("compilation", song, "label"),)
+            )
+        }
+    )
+    await space.lookup_reference(LOW)
+    graph = space.expansion.graph
+    space.expansion.explorer = explorer
+    root = graph.resolve(str(LOW.id))
+    key = admit(graph, label, "label")
+    assert root is not None
+    assert key is not None
+    build.connects(graph, root, key, "label", Evidence("label", "recording", (DISCOGS,)))
+    handle = graph.handle(key)
+    deadline = asyncio.get_running_loop().time() + 1
+
+    first, second = await asyncio.gather(
+        space.expand_node(handle, deadline), space.expand_node(handle, deadline)
+    )
+
+    assert "Catalog facts added" in first
+    assert "already been looked up" in second
+    assert "New Artist — New Track" in first
+    assert "New Artist — New Track" in second
+    assert explorer.calls == [label.name]
+    partial = salvaged_output("timeout", [], space.preparation.pool)
+    assert partial is not None
+    assert any(note.title == "New Track" and not note.researched for note in partial.candidates)
+
+
+async def test_explicit_expansion_rejects_a_different_identity() -> None:
+    label = CatalogEntity(LABEL, "Small Label", (CatalogId("discogs_label", "1"),))
+    other = replace(label, ids=(CatalogId("discogs_label", "2"),))
+    expansion = Expansion(Explorer({label.name: CatalogEntityFacts(other, (DISCOGS,))}), [], [], ())
+    key = admit(expansion.graph, label, "label")
+    assert key is not None
+
+    deadline = asyncio.get_running_loop().time() + 1
+    assert "did not confirm" in (await expansion.expand_one(key, deadline, lambda: None) or "")
+    assert list(expansion.graph.nodes) == [key]
+    assert not expansion.answers
 
 
 @pytest.mark.parametrize("same_group", [True, False])

@@ -1,4 +1,5 @@
 import asyncio
+import json
 import logging
 from collections.abc import Coroutine
 from typing import Literal
@@ -31,6 +32,7 @@ from mixhound.services.salvage import SALVAGE_SOURCE, partial_message, salvaged_
 from mixhound.services.seed import Seeder
 from mixhound.services.strategies import STRATEGIES
 from mixhound.services.verification import ResultVerifier, promote_album_sources
+from mixhound.services.web_research import web_discoveries, web_metrics
 
 log = logging.getLogger(__name__)
 
@@ -127,6 +129,7 @@ class DiscoveryExecutor:
         )
         await self._verify(state, result, workspace, exclusions)
         state.check()
+        state.web_discoveries = web_discoveries(state, workspace.expansion.graph, result.results)
         run.results = result.results
         run.unverified_leads = result.unverified_leads
         run.sonic_profile = result.sonic_profile
@@ -228,6 +231,8 @@ def _finish(state: RunState) -> dict[str, object]:
         for track in run.results
     )
     run.metrics = metrics
+    web = web_metrics(state)
+    log.info("discovery_web_research run=%s %s", run.id, json.dumps(web))
     diagnostic: dict[str, object] = {
         "stage": state.stage if run.status == "failed" else run.status,
         "answer": state.answers.get("research", ""),
@@ -259,6 +264,7 @@ def _finish(state: RunState) -> dict[str, object]:
         **diagnostic,
         "partial": run.partial,
         "metrics": metrics.model_dump(mode="json"),
+        **web,
         "rejections": [item.as_dict() for item in state.rejections],
     }
 

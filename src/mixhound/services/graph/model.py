@@ -24,6 +24,7 @@ class Node:
     entity: CatalogEntity
     listeners: float | None = None
     audio: AudioFeatures | None = None
+    handle: str | None = None
 
 
 @dataclass(frozen=True)
@@ -46,6 +47,21 @@ class Graph:
     seeds: dict[str, Seed] = field(default_factory=dict)
     neighbors: dict[str, set[str]] = field(default_factory=dict)
     catalog_neighbors: dict[str, set[str]] = field(default_factory=dict)
+    handles: dict[str, str] = field(default_factory=dict)
+
+    def handle(self, key: str) -> str:
+        """Return the short run-local handle of an existing node."""
+        node = self.nodes[key]
+        if node.handle is None:
+            node.handle = f"g{len(self.handles) + 1}"
+            self.handles[node.handle] = key
+        return node.handle
+
+    def resolve(self, node: str) -> str | None:
+        """Resolve a published handle or the ID of an activated reference."""
+        if not node.startswith("avoid:") and (seed := self.seeds.get(node)):
+            return seed.key
+        return self.handles.get(node)
 
     @property
     def sparse(self) -> bool:

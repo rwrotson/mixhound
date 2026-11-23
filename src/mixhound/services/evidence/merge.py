@@ -57,9 +57,15 @@ def _absorb(kept: ResearchCandidate, other: ResearchCandidate) -> ResearchCandid
     """Keep the higher-scored candidate and add the other's paths, sources, and links."""
     if (other.similarity_score or -1) > (kept.similarity_score or -1):
         kept, other = other.model_copy(deep=True), kept
-    paths = {(path.strategy, path.explanation) for path in kept.discovery_paths}
+    paths = {
+        (path.strategy, path.explanation, path.source_url if path.strategy == "web" else None)
+        for path in kept.discovery_paths
+    }
     kept.discovery_paths += [
-        path for path in other.discovery_paths if (path.strategy, path.explanation) not in paths
+        path
+        for path in other.discovery_paths
+        if (path.strategy, path.explanation, path.source_url if path.strategy == "web" else None)
+        not in paths
     ]
     urls = {source.url for source in kept.sources}
     kept.sources += [source for source in other.sources if source.url not in urls]

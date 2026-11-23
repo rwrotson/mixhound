@@ -12,6 +12,7 @@ from mixhound.services.budgets import DEPTH_BUDGETS
 from mixhound.services.context import StrategyShare, build_context
 from mixhound.services.evidence import research_result
 from mixhound.services.exclusions import Exclusions
+from mixhound.services.graph.browse import neighbors
 from mixhound.services.graph.expand import Expansion
 from mixhound.services.graph.rank import rank
 from mixhound.services.graph.traits import aggregate_traits, page_traits
@@ -36,6 +37,8 @@ log = logging.getLogger(__name__)
 DELEGATE_SHARE = 0.75
 MIN_DELEGATE_SECONDS = 60.0
 MAX_BRIEF = 1000
+MAX_GRAPH_CALLS = 15
+UNKNOWN_NODE = "Unknown graph node. Use a reference ID or a handle shown by a graph tool."
 # Appended to the agentic prompt, whose references carry no catalog facts or pool yet.
 ORCHESTRATION_NOTE = (
     "\nCatalog facts, measured audio and the candidate pool are not prepared yet: call "
@@ -161,6 +164,7 @@ class AgenticWorkspace:
         self._reports: dict[UUID, ReferenceReport] = {}
         self._started: set[str] = set()
         self._lookups = asyncio.Lock()
+        self._graph_calls = 0
         state.ingest_graph_page = self.ingest_page
         state.ingest_graph_recording = self.ingest_recording
 
@@ -172,6 +176,35 @@ class AgenticWorkspace:
     def reference(self, reference_id: str) -> DiscoveryReference | None:
         """A non-neutral reference of the run by its ID."""
         return next((item for item in self.references if str(item.id) == reference_id), None)
+
+    def take_graph_call(self) -> bool:
+        """Count one attempt against the run's shared graph tool cap."""
+        self.state.check()
+        if self._graph_calls >= MAX_GRAPH_CALLS:
+            return False
+        self._graph_calls += 1
+        return True
+
+    def graph_neighbors(self, node: str, kind: str | None) -> str:
+        """Show the known connections of a node without catalog I/O."""
+        graph = self.expansion.graph
+        if key := graph.resolve(node):
+            return neighbors(graph, key, kind)
+        return UNKNOWN_NODE
+
+    async def expand_node(self, node: str, deadline: float) -> str:
+        """Look up one known node within the reference expansion budget."""
+        async with self._lookups:
+            graph = self.expansion.graph
+            key = graph.resolve(node)
+            if key is None:
+                return UNKNOWN_NODE
+            status = await self.expansion.expand_one(key, deadline, self.state.check)
+            if status is None:
+                self._refresh_pool()
+            return neighbors(
+                graph, graph.resolve(node) or key, None, status or "Catalog facts added."
+            )
 
     def _refresh_pool(self) -> None:
         graph = self.expansion.graph
@@ -228,6 +261,7 @@ class AgenticWorkspace:
                         strategy=lead.group,
                         path=lead.path,
                         sources=lead.sources,
+                        graph_key=lead.key,
                         via=f"{'label' if lead.group == 'label_scene' else lead.group}:{route}",
                     )
         self._add_legacy(pool, size)
@@ -302,6 +336,10 @@ class AgenticWorkspace:
                 for item in self.preparation.pool
                 if (item.get("artist"), item.get("title")) not in old
             ]
+            for item in leads:
+                key = item.get("graph_key")
+                if isinstance(key, str):
+                    item["node"] = self.expansion.graph.handle(key)
             report = ReferenceReport(
                 reference,
                 found.facts,

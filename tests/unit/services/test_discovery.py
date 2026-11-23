@@ -14,15 +14,23 @@ from mixhound.models.domain import (
     DiscoverySettings,
     SonicProfile,
 )
-from mixhound.models.research import FoundLink, LinkSearchOutput, ResearchOutput, ResearchSource
+from mixhound.models.research import (
+    FoundLink,
+    LinkSearchOutput,
+    ResearchOutput,
+    ResearchPath,
+    ResearchSource,
+)
 from mixhound.services.agentic import ORCHESTRATION_NOTE, AgenticWorkspace, DelegateLimits
 from mixhound.services.audio import AudioMatcher
 from mixhound.services.discovery import DiscoveryExecutor, _record_failure
 from mixhound.services.evidence import ResearchEvidenceError
+from mixhound.services.graph.build import RECORDING, admit
 from mixhound.services.pages import PageInspector
-from mixhound.services.ports import CatalogPage, CatalogRecording
+from mixhound.services.ports import CatalogEntity, CatalogId, CatalogPage, CatalogRecording
+from mixhound.services.reading import parse_page
 from mixhound.services.research import ResearchError, ResearchSteps
-from mixhound.services.run_state import STAGE_ORDER, RunState
+from mixhound.services.run_state import STAGE_ORDER, LlmUsage, RunState
 from mixhound.services.seed import Seeder
 from mixhound.services.verification import ResultVerifier
 from tests.fakes import FakeAgents, FakeCatalog, FakeFetch, Outcome
@@ -127,6 +135,69 @@ async def test_confirmed_result_with_sonic_evidence_is_published() -> None:
     assert ORCHESTRATION_NOTE in agents.calls[0][1]
 
 
+@pytest.mark.parametrize(
+    ("page_text", "qualifier", "graph_match", "found"),
+    [
+        ("Low — Words", None, None, 1),
+        ("Low — Words (live)", None, None, 0),
+        ("Low — Words (other remix)", "guest remix", None, 0),
+        ("Low — Words (guest remix)", "guest remix", None, 1),
+        ("Low — Words", None, "name", 0),
+        ("Low — Words", None, "id", 0),
+        ("Low — Words", None, "different_id", 1),
+        ("Low — Words", None, "similar_artist_name", 1),
+        (None, None, None, 0),
+    ],
+)
+async def test_web_discovery_metrics_use_opened_pages_and_the_run_graph(
+    page_text: str | None, qualifier: str | None, graph_match: str | None, found: int
+) -> None:
+    async def prepare(space: AgenticWorkspace) -> None:
+        if page_text:
+            space.state.pages["https://reviews.example/before-redirect"] = (
+                REVIEW,
+                parse_page(f"<body>{page_text}</body>".encode()),
+            )
+        if graph_match:
+            identities = {
+                "name": CatalogEntity(RECORDING, "Words", artist="Low"),
+                "id": CatalogEntity(
+                    RECORDING,
+                    "Alternate Title",
+                    (CatalogId("musicbrainz_recording", "mbid-words"),),
+                ),
+                "different_id": CatalogEntity(
+                    RECORDING, "Words", (CatalogId("musicbrainz_recording", "other"),), artist="Low"
+                ),
+                "similar_artist_name": CatalogEntity(RECORDING, "Words", artist="Low Roar"),
+            }
+            assert admit(space.expansion.graph, identities[graph_match], "test")
+        space.state.add_usage("research", LlmUsage(tool_calls={"search_web": 1, "expand": 2}))
+        space.state.add_usage(
+            "traits", LlmUsage(tool_calls={"fetch_page": 1, "record_candidate": 9})
+        )
+        space.state.add_usage("condense", LlmUsage(tool_calls={"search_web": 9}))
+
+    state = run_state()
+    flow, _ = discovery(
+        {
+            "research": words(
+                version_qualifier=qualifier,
+                discovery_paths=[
+                    ResearchPath(strategy="web", explanation="Review", source_url=REVIEW)
+                ],
+            ),
+            "listening": LinkSearchOutput(links=[]),
+        },
+        prepare,
+    )
+
+    diagnostic = await flow.execute(state, HISTORY)
+
+    assert diagnostic["web_actions"] == {"numerator": 2, "denominator": 4, "share": 0.5}
+    assert diagnostic["web_discoveries"] == {"numerator": found, "denominator": 1, "share": found}
+
+
 async def test_low_score_becomes_a_lead() -> None:
     state = run_state()
     flow, _ = discovery(
@@ -141,6 +212,7 @@ async def test_low_score_becomes_a_lead() -> None:
     assert state.metrics.leads == 1
     # A lead below the publication threshold is not worth a link search.
     assert diagnostic["followup_answer"] == ""
+    assert diagnostic["web_discoveries"] == {"numerator": 0, "denominator": 0, "share": None}
 
 
 @pytest.mark.parametrize(

@@ -241,21 +241,34 @@ class PageInspector:
             for found_artist, found_title in candidates
         ):
             return True
-        page = fold(re.sub(r"\s+", " ", text))
-        wanted_versions = version_tokens(title, version)
-        artists = name_variants(artist) + ([alternates[0]] if alternates[0] else [])
-        titles = name_variants(title) + ([alternates[1]] if alternates[1] else [])
-        for artist_name in dict.fromkeys(artists):
-            for title_name in dict.fromkeys(titles):
-                artist_key, title_key = fold(artist_name), fold(title_name)
-                if not artist_key or not title_key:
+        return page_text_matches(text, WantedRecording(artist, title, version, alternates))
+
+
+def page_text_matches(text: str, wanted: WantedRecording, *, exact_version: bool = False) -> bool:
+    """Check that the page names the artist and recording near each other."""
+    page = fold(re.sub(r"\s+", " ", text))
+    wanted_versions = version_tokens(wanted.title, wanted.version)
+    qualifier = fold(wanted.version) if exact_version and wanted.version else ""
+    alt_artist, alt_title = wanted.alternates
+    artists = name_variants(wanted.artist) + ([alt_artist] if alt_artist else [])
+    titles = name_variants(wanted.title) + ([alt_title] if alt_title else [])
+    for artist_name in dict.fromkeys(artists):
+        for title_name in dict.fromkeys(titles):
+            artist_key, title_key = fold(artist_name), fold(title_name)
+            if not artist_key or not title_key:
+                continue
+            for match in re.finditer(rf"(?<!\w){re.escape(title_key)}(?!\w)", page):
+                nearby = page[
+                    max(0, match.start() - NEARBY_CHARACTERS) : match.end() + NEARBY_CHARACTERS
+                ]
+                if not contains_words(nearby, artist_key):
                     continue
-                for match in re.finditer(rf"(?<!\w){re.escape(title_key)}(?!\w)", page):
-                    nearby = page[
-                        max(0, match.start() - NEARBY_CHARACTERS) : match.end() + NEARBY_CHARACTERS
-                    ]
-                    if contains_words(nearby, artist_key) and wanted_versions <= version_tokens(
-                        nearby,
-                    ):
-                        return True
-        return False
+                if qualifier and not contains_words(nearby, qualifier):
+                    continue
+                observed = version_tokens(nearby)
+                matches = (
+                    wanted_versions == observed if exact_version else wanted_versions <= observed
+                )
+                if matches:
+                    return True
+    return False
