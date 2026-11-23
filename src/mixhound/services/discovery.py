@@ -151,20 +151,24 @@ class DiscoveryExecutor:
         workspace: AgenticWorkspace,
         exclusions: Exclusions,
     ) -> None:
-        """Screen, confirm, link, listen to and compare the results, then publish them."""
+        """Check identity and audio before selecting candidates for final verification."""
         run_input = state.run.input
         with state.enter("evidence"):
             state.rejections += screen_research_result(result, run_input, exclusions)
-            budget = DEPTH_BUDGETS[run_input.settings.depth]
-            state.rejections += trim_to_target(
-                result,
-                research_target(run_input.settings.desired_count, budget.candidates),
-            )
         with state.enter("catalog"):
             # The catalog request also supplies the recording's service links (V1 expand_links
             # and search_youtube), so the link search below only promotes album pages.
             await self.verifier.confirm_catalog(state, result)
             state.rejections += screen_research_result(result, run_input, exclusions)
+        with state.enter("audio"):
+            await workspace.complete()
+            await self.audio_matcher.compare(state, result, workspace.preparation)
+            budget = DEPTH_BUDGETS[run_input.settings.depth]
+            state.rejections += trim_to_target(
+                result,
+                research_target(run_input.settings.desired_count, budget.candidates),
+                self.scoring,
+            )
         with state.enter("independent_verification"):
             await self.verifier.confirm_sources(state, result)
         with state.enter("link_search"):
@@ -178,9 +182,6 @@ class DiscoveryExecutor:
                 await self.steps.followup(state, result)
         with state.enter("listening_verification"):
             await self.verifier.confirm_links(state, result)
-        with state.enter("audio"):
-            await workspace.complete()
-            await self.audio_matcher.compare(state, result, workspace.preparation)
         with state.enter("publish"):
             tracks = result.results + result.unverified_leads
             web_only = score_tracks(

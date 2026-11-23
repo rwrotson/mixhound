@@ -10,6 +10,7 @@ from mixhound.models.domain import (
     DiscoverySource,
     DiscoveryTrack,
 )
+from mixhound.models.scoring import ScoringWeights
 from mixhound.services.evidence import (
     ResearchEvidenceError,
     publish_result,
@@ -212,8 +213,9 @@ def test_trim_keeps_researched_then_best_scored_candidates() -> None:
     high = candidate(artist="High Score", similarity_score=80)
     seen = candidate(artist="Seen Only", similarity_score=90, researched=False)
     result = DiscoveryResearchResult(results=[low, seen], unverified_leads=[high])
-    assert trim_to_target(DiscoveryResearchResult(results=[low]), 1) == []
-    rejections = trim_to_target(result, 2)
+    weights = ScoringWeights()
+    assert trim_to_target(DiscoveryResearchResult(results=[low]), 1, weights) == []
+    rejections = trim_to_target(result, 2, weights)
     assert result.results == [low]
     assert result.unverified_leads == [high]
     assert [(item.artist, item.reason, item.action) for item in rejections] == [

@@ -241,6 +241,79 @@ async def test_discovery_publishes_combined_score_and_components(
     assert published.similarity_score == expected
 
 
+async def test_final_selection_checks_identity_and_audio_before_trimming(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    candidates = [
+        candidate(artist="Low", title="Words", similarity_score=80),
+        candidate(artist="Low", title="Words Alternate Title", similarity_score=79),
+        candidate(artist="Idaho", title="El Hace", similarity_score=70),
+        candidate(artist="Codeine", title="Pea", similarity_score=68),
+        candidate(artist="Bedhead", title="The Rest of the Day", similarity_score=65),
+        candidate(artist="Excluded", title="Other Track", similarity_score=90),
+    ]
+    flow, _ = discovery(
+        {"research": ResearchOutput(sonic_profile=SonicProfile(), candidates=candidates)}
+    )
+    catalog = FakeCatalog({("Low", "Words"): WORDS, ("Low", "Words Alternate Title"): WORDS})
+    flow.verifier.catalog = catalog
+    checked_audio: list[str] = []
+    checked_sources: list[str] = []
+    searched_links: list[str] = []
+
+    async def measure(
+        state: RunState, result: DiscoveryResearchResult, preparation: object
+    ) -> None:
+        for track in result.results:
+            checked_audio.append(track.title)
+            if track.artist == "Bedhead":
+                track.audio_similarity = 100
+
+    async def confirm_sources(state: RunState, result: DiscoveryResearchResult) -> None:
+        checked_sources.extend(track.title for track in result.results)
+
+    async def followup(state: RunState, result: DiscoveryResearchResult) -> None:
+        searched_links.extend(track.title for track in result.results)
+
+    monkeypatch.setattr(flow.audio_matcher, "compare", measure)
+    monkeypatch.setattr(flow.verifier, "confirm_sources", confirm_sources)
+    monkeypatch.setattr(flow.steps, "followup", followup)
+    state = run_state(desired_count=1, excluded_artists=["Excluded"])
+    events: list[TraceEvent] = []
+
+    def submit(event: TraceEvent) -> bool:
+        events.append(event)
+        return True
+
+    with trace_scope(RunTrace(str(state.run.id), submit, "trace")):
+        await flow.execute(state, HISTORY)
+
+    assert state.run.status == "completed"
+    assert {title for _, _, title, _, _ in catalog.calls} == {
+        "Words",
+        "Words Alternate Title",
+        "El Hace",
+        "Pea",
+        "The Rest of the Day",
+    }
+    assert checked_audio == ["Words", "El Hace", "Pea", "The Rest of the Day"]
+    assert checked_sources == searched_links == ["Words", "El Hace", "The Rest of the Day"]
+    assert [
+        event.data["name"] if event.kind == "stage.start" else event.kind
+        for event in events
+        if (
+            event.kind == "stage.start"
+            and event.data["name"] in {"catalog", "audio", "independent_verification"}
+        )
+        or (event.kind == "candidate.screen" and event.data["reason"] == "Below research target")
+    ] == [
+        "catalog",
+        "audio",
+        "candidate.screen",
+        "independent_verification",
+    ]
+
+
 @pytest.mark.parametrize(
     ("page_text", "qualifier", "graph_match", "found"),
     [

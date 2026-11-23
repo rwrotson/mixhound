@@ -7,7 +7,9 @@ from mixhound.models.domain import (
     DiscoverySettings,
     DiscoveryTrack,
 )
+from mixhound.models.scoring import ScoringWeights
 from mixhound.services.errors import MixhoundError
+from mixhound.services.evidence.scores import selection_score
 from mixhound.services.exclusions import NO_EXCLUSIONS, Exclusions, identity_keys
 from mixhound.services.identity import normalize, recording_key
 from mixhound.services.run_trace import observe_candidate
@@ -207,18 +209,16 @@ def _screen(result: DiscoveryResearchResult, screen: _Screen) -> DiscoveryResear
     return result
 
 
-def trim_to_target(result: DiscoveryResearchResult, target: int) -> list[Rejection]:
-    """Keep the `target` most promising candidates before the costly server stages.
-
-    Researched candidates come first, then the higher research estimate; the research
-    returns everything plausible and the server decides how many are worth checking.
-    """
+def trim_to_target(
+    result: DiscoveryResearchResult, target: int, weights: ScoringWeights
+) -> list[Rejection]:
+    """Keep researched candidates first and use comparable scores within each group."""
     tracks = result.results + result.unverified_leads
     if len(tracks) <= target:
         return []
     ranked = sorted(
         tracks,
-        key=lambda track: (track.researched, track.similarity_score or 0),
+        key=lambda track: (track.researched, selection_score(track, weights)),
         reverse=True,
     )
     kept = {id(track) for track in ranked[:target]}

@@ -54,17 +54,36 @@ def _graph_matches(
     return by_id or by_name
 
 
-def _combined_score(track: DiscoveryTrack, weights: ScoringWeights, web_only: bool) -> int | None:
-    signals = (
-        (track.llm_score, weights.llm_weight),
-        (track.graph_score, weights.graph_weight),
-        (track.audio_similarity, weights.audio_weight),
-    )
+def _weighted_score(signals: tuple[tuple[int | None, float], ...]) -> float | None:
     available = [(score, weight) for score, weight in signals if score is not None]
     total = sum(weight for _, weight in available)
     if not total:
         return None
-    score = sum(score * weight for score, weight in available) / total
+    return sum(score * weight for score, weight in available) / total
+
+
+def selection_score(track: DiscoveryTrack, weights: ScoringWeights) -> float:
+    """Rank measured previews alongside the original research estimate."""
+    estimate = track.llm_score if track.llm_score is not None else track.similarity_score
+    if track.audio_similarity is not None:
+        score = _weighted_score(
+            ((estimate, weights.llm_weight), (track.audio_similarity, weights.audio_weight))
+        )
+        if score is not None:
+            return score
+    return estimate or 0
+
+
+def _combined_score(track: DiscoveryTrack, weights: ScoringWeights, web_only: bool) -> int | None:
+    score = _weighted_score(
+        (
+            (track.llm_score, weights.llm_weight),
+            (track.graph_score, weights.graph_weight),
+            (track.audio_similarity, weights.audio_weight),
+        )
+    )
+    if score is None:
+        return None
     return min(100, round(score + (WEB_NOVELTY_BONUS if web_only else 0)))
 
 

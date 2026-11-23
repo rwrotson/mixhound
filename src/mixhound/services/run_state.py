@@ -38,11 +38,11 @@ STAGE_ORDER = (
     RESEARCH_STAGE,
     "evidence",
     "catalog",
+    "audio",
     "independent_verification",
     "link_search",
     "listening",
     "listening_verification",
-    "audio",
     "publish",
 )
 
