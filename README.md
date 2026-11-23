@@ -71,3 +71,38 @@ across releases. Optionally set `MIXHOUND_OBSERVABILITY__OTLP_ENDPOINT` to a
 collector's full HTTP URL, for example `http://localhost:4318/v1/traces`.
 OTLP sends timings, operation types, correlation IDs, and outcome codes. Model
 content stays in the local archive. Older runs retain their available summary.
+
+### Local Langfuse
+
+The separate Langfuse 4.84.0 stack serves the UI on `http://127.0.0.1:3000`.
+Its databases and object storage use Docker volumes. Usage telemetry is disabled.
+
+From the repository root, generate a private `deploy/langfuse/.env` once and keep
+it across restarts. The example lists the required secrets.
+
+```bash
+(
+  set -eC
+  umask 077
+  while IFS='=' read -r key _; do
+    value=$(openssl rand -hex 32)
+    printf '%s=%s\n' "$key" "$value"
+  done < deploy/langfuse/.env.example > deploy/langfuse/.env
+)
+```
+
+```bash
+docker compose --env-file deploy/langfuse/.env -f compose.langfuse.yml up -d --wait
+curl -fsS http://127.0.0.1:3000/api/public/ready
+```
+
+Open the UI and sign up. Create an organization and a project named `mixhound`,
+then generate a key pair in the project's API key settings. Save the pair in
+`deploy/langfuse/.env` as `MIXHOUND_OBSERVABILITY__LANGFUSE_PUBLIC_KEY` and
+`MIXHOUND_OBSERVABILITY__LANGFUSE_SECRET_KEY` for later worker setup.
+
+Stop the stack with `down`. The next `up` reuses the volumes and project.
+
+```bash
+docker compose --env-file deploy/langfuse/.env -f compose.langfuse.yml down
+```

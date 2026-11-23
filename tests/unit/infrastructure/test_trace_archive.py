@@ -201,7 +201,10 @@ async def test_root_and_child_spans_exclude_contents() -> None:
     assert "internal error" not in str(posts)
 
 
-def test_legacy_and_unavailable_archive(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("run_directory", ["store/runs", "runs"])
+def test_legacy_and_unavailable_archive(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, run_directory: str
+) -> None:
 
     monkeypatch.setenv("MIXHOUND_DATA_DIR", str(tmp_path))
     monkeypatch.delenv("MIXHOUND_OBSERVABILITY__VIEWER_TOKEN", raising=False)
@@ -215,8 +218,8 @@ def test_legacy_and_unavailable_archive(tmp_path: Path, monkeypatch: pytest.Monk
     client = TestClient(create_trace_viewer())
     auth = ("mixhound", "password")
     run = DiscoveryRun(session_id=uuid4(), input=DiscoveryRunInput(), status="failed")
-    folder = tmp_path / "runs"
-    folder.mkdir()
+    folder = tmp_path / run_directory
+    folder.mkdir(parents=True)
     (folder / f"{run.id}.json").write_text(run.model_dump_json())
     (folder / "corrupted.json").write_text("{")
     record = reader.run(run.id)
@@ -224,6 +227,7 @@ def test_legacy_and_unavailable_archive(tmp_path: Path, monkeypatch: pytest.Monk
     assert record["archive"] == "unavailable"
     assert record["status"] == "failed"
     assert reader.runs() == [record]
+    assert f'<option value="{run.id}">' in client.get("/", auth=auth).text
     assert client.get(f"/runs/{run.id}", auth=auth).status_code == 200
 
     reader.path.parent.mkdir()

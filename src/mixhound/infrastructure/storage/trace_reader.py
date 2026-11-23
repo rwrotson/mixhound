@@ -14,6 +14,7 @@ class TraceReader:
     def __init__(self, root: Path) -> None:
         self.root = root
         self.path = database_path(root)
+        self._run_folders = (root / "store" / "runs", root / "runs")
 
     def runs(self) -> list[dict[str, object]]:
         """Read the archive index and include older runs."""
@@ -21,9 +22,10 @@ class TraceReader:
         if self.path.is_file():
             with connect(self.path) as db:
                 indexed = {row["id"]: dict(row) for row in db.execute("SELECT * FROM runs")}
-        for file in (self.root / "runs").glob("*.json"):
-            if file.stem not in indexed and (old := self._legacy(file)):
-                indexed[file.stem] = old
+        for folder in self._run_folders:
+            for file in folder.glob("*.json"):
+                if file.stem not in indexed and (old := self._legacy(file)):
+                    indexed[file.stem] = old
         return sorted(indexed.values(), key=lambda item: str(item["started"]), reverse=True)
 
     def run(self, run_id: UUID) -> dict[str, object] | None:
@@ -33,7 +35,10 @@ class TraceReader:
                 row = db.execute("SELECT * FROM runs WHERE id=?", (str(run_id),)).fetchone()
                 if row is not None:
                     return dict(row)
-        return self._legacy(self.root / "runs" / f"{run_id}.json")
+        for folder in self._run_folders:
+            if (old := self._legacy(folder / f"{run_id}.json")) is not None:
+                return old
+        return None
 
     def _legacy(self, file: Path) -> dict[str, object] | None:
         try:
