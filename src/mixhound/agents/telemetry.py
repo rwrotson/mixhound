@@ -77,6 +77,7 @@ async def _after_tool(
     deps = ctx.deps
     size = len(result) if isinstance(result, str) else len(str(result))
     deps.tool_calls[call.tool_name] += 1
+    deps.state.completed_tool_calls[call.tool_name] += 1
     deps.tool_chars[call.tool_name] += size
     log.info(
         "tool_result",

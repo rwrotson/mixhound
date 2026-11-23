@@ -20,6 +20,7 @@ from mixhound.services.evidence import Rejection
 from mixhound.services.exclusions import NO_EXCLUSIONS, Exclusions
 from mixhound.services.graph.model import Graph
 from mixhound.services.graph.snapshot import GraphSnapshot
+from mixhound.services.links import playable_link
 from mixhound.services.ports import CatalogRecording
 from mixhound.services.reading import PageText
 
@@ -156,6 +157,7 @@ class RunState:
     notes: dict[str, list[str]] = field(default_factory=dict)
     # Live searches and noted candidates of each running agent call, by label.
     counts: dict[str, tuple[int, int]] = field(default_factory=dict)
+    completed_tool_calls: Counter[str] = field(default_factory=Counter)
     research_started: float | None = None
     # Each agent call's usage by label.
     usage: dict[str, LlmUsage] = field(default_factory=dict)
@@ -213,6 +215,7 @@ class RunState:
             time.monotonic() - self.research_started if self.research_started is not None else 0.0
         )
         step = STAGE_ORDER.index(self.stage) + 1 if self.stage in STAGE_ORDER else 0
+        verified, with_listening_links = self._verification_counts()
         return RunProgress(
             stage=self.stage,
             step=step,
@@ -221,6 +224,23 @@ class RunState:
             timeout=timeout,
             searches=sum(count[0] for count in self.counts.values()),
             candidates=sum(count[1] for count in self.counts.values()),
+            tool_calls=dict(self.completed_tool_calls),
+            verified=verified,
+            with_listening_links=with_listening_links,
+        )
+
+    def _verification_counts(self) -> tuple[int | None, int | None]:
+        if self.salvage is None:
+            return None, None
+        tracks = {track.id: track for track in self.salvage.results + self.salvage.unverified_leads}
+        return (
+            len(self.confirmed.intersection(tracks)),
+            sum(
+                any(
+                    link.reachable is True and playable_link(link) for link in track.listening_links
+                )
+                for track in tracks.values()
+            ),
         )
 
     def add_usage(self, label: str, usage: LlmUsage) -> None:

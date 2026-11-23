@@ -1,6 +1,6 @@
 from typing import Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class RunProgress(BaseModel):
@@ -16,6 +16,10 @@ class RunProgress(BaseModel):
     searches: int = 0
     # Candidates the research has written to its interim notes so far.
     candidates: int = 0
+    tool_calls: dict[str, int] = Field(default_factory=dict)
+    # Available once the candidate pool reaches verification.
+    verified: int | None = None
+    with_listening_links: int | None = None
 
 
 TERMINAL_STATUSES = frozenset({"completed", "failed", "cancelled"})

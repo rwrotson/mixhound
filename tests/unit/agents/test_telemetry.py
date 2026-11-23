@@ -1,3 +1,5 @@
+import asyncio
+
 from pydantic_ai.messages import (
     ModelMessage,
     ModelRequest,
@@ -38,17 +40,19 @@ def test_history_chars_counts_prompts_results_answers_and_tool_calls() -> None:
 
 
 async def test_requests_and_tool_results_are_logged_and_counted() -> None:
+    state = tool_deps().state
+
     async def play(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
         if len(messages) == 1:
             parts = [ToolCallPart("search_web", {"query": "low words"})]
         else:
+            assert state.progress(600).tool_calls == {"search_web": 1}
+            assert state.metrics.tool_calls == {}
             parts = [ToolCallPart(info.output_tools[0].name, OUTPUT.model_dump(mode="json"))]
         return ModelResponse(parts=parts, usage=RequestUsage(input_tokens=10, output_tokens=3))
 
     toolbox = Toolbox(FakeFetch({}), FakeCatalog(), FakeSearch([SearchHit("Title", "https://a")]))
     runner = PydanticResearchAgents(FakeModels(FunctionModel(play)), toolbox)
-    state = tool_deps().state
-
     with capture_logs() as logs:
         await runner.research(state, call(), "Find recordings.")
 
@@ -64,4 +68,23 @@ async def test_requests_and_tool_results_are_logged_and_counted() -> None:
     results = [entry for entry in logs if entry["event"] == "tool_result"]
     assert [entry["tool"] for entry in results] == ["search_web"]
     assert state.metrics.tool_calls == {"search_web": 1}
+    assert state.progress(600).tool_calls == {"search_web": 1}
     assert state.metrics.tool_chars["search_web"] == results[0]["chars"] > 0
+
+
+async def test_live_tool_counts_accumulate_across_parallel_research_calls() -> None:
+    async def play(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        if len(messages) == 1:
+            parts = [ToolCallPart("search_web", {"query": "low words"})]
+        else:
+            parts = [ToolCallPart(info.output_tools[0].name, OUTPUT.model_dump(mode="json"))]
+        return ModelResponse(parts=parts)
+
+    toolbox = Toolbox(FakeFetch({}), FakeCatalog(), FakeSearch([SearchHit("Title", "https://a")]))
+    runner = PydanticResearchAgents(FakeModels(FunctionModel(play)), toolbox)
+    state = tool_deps().state
+    await asyncio.gather(
+        runner.research(state, call(label="traits"), "Find recordings."),
+        runner.research(state, call(label="collaborators"), "Find recordings."),
+    )
+    assert state.progress(600).tool_calls == {"search_web": 2}

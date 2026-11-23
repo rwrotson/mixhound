@@ -2,7 +2,13 @@ from uuid import uuid4
 
 import pytest
 
-from mixhound.models.domain import DiscoveryRun, DiscoveryRunInput
+from mixhound.models.domain import (
+    DiscoveryListeningLink,
+    DiscoveryResearchResult,
+    DiscoveryRun,
+    DiscoveryRunInput,
+    DiscoveryTrack,
+)
 from mixhound.services.run_state import (
     STAGE_ORDER,
     LlmUsage,
@@ -55,6 +61,34 @@ def test_progress_reports_stage_research_time_and_live_counts() -> None:
     assert (progress.searches, progress.candidates) == (7, 3)
     current.stage = "unknown"
     assert current.progress(1).step == 0
+
+
+def test_progress_counts_current_verified_tracks_and_listening_links() -> None:
+    current = state()
+    assert current.progress(600).verified is None
+    assert current.progress(600).with_listening_links is None
+    track = DiscoveryTrack(artist="A", title="B")
+    current.salvage = DiscoveryResearchResult(results=[track])
+    assert current.progress(600).verified == 0
+    assert current.progress(600).with_listening_links == 0
+
+    current.trust(track, "https://example.com/track")
+    current.confirmed.add(uuid4())
+    track.listening_links = [
+        DiscoveryListeningLink(
+            url=f"https://open.spotify.com/track/{item}",
+            service="spotify",
+            target_type="track",
+            reachable=True,
+        )
+        for item in ("one", "two")
+    ]
+    progress = current.progress(600)
+    assert (progress.verified, progress.with_listening_links) == (1, 1)
+
+    track.listening_links[0].reachable = False
+    track.listening_links[1].playback_available = False
+    assert current.progress(600).with_listening_links == 0
 
 
 def test_usage_adds_up_and_helpers_are_not_research_searches() -> None:
