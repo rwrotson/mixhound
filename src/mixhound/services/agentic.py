@@ -10,8 +10,8 @@ from mixhound.models.research import ResearchCandidate, ResearchOutput
 from mixhound.services.audio import AudioMatcher
 from mixhound.services.budgets import DEPTH_BUDGETS
 from mixhound.services.context import StrategyShare, build_context
-from mixhound.services.evidence import research_result
-from mixhound.services.exclusions import Exclusions
+from mixhound.services.evidence import has_sonic_evidence, research_result
+from mixhound.services.exclusions import Exclusions, metadata_key
 from mixhound.services.graph.browse import neighbors
 from mixhound.services.graph.expand import Expansion
 from mixhound.services.graph.feedback import apply_feedback
@@ -20,6 +20,7 @@ from mixhound.services.graph.traits import aggregate_traits, page_traits
 from mixhound.services.ports import CatalogLead, CatalogRecording, CatalogSource
 from mixhound.services.preparation import Preparation, ReferenceFacts, lead_artists
 from mixhound.services.research import ResearchError, ResearchSteps
+from mixhound.services.research_reuse import prior_candidates
 from mixhound.services.run_state import RunState
 from mixhound.services.seed import (
     MAX_SEED_REFERENCES,
@@ -148,6 +149,7 @@ class AgenticWorkspace:
         self.audio_matcher = services.audio_matcher
         self.steps = services.steps
         self.exclusions = exclusions
+        self.prior = prior_candidates(state.prior_research, state.run, exclusions)
         self.preparation = Preparation()
         references = seed_order(state.run.input)
         positive = [ref for ref in references if ref.polarity == "positive"][:MAX_SEED_REFERENCES]
@@ -414,6 +416,8 @@ class AgenticWorkspace:
         for track in result.results:
             recording = scratch.recordings.get(track.id)
             confirmed = recording is not None and recording.confirmed
+            if track.id in scratch.confirmed and has_sonic_evidence(track):
+                state.checked_research.add(metadata_key(track))
             reports.append(
                 CandidateReport(
                     track.artist,

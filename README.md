@@ -28,4 +28,6 @@ docker compose --profile search up -d searxng
 echo 'MIXHOUND_SEARCH__SEARXNG_URL=http://localhost:8888' >> .env
 ```
 
-SearXNG sends queries to its upstream engines from your IP; results are cached for a day and queries are spaced by `MIXHOUND_SEARCH__SEARXNG_MIN_INTERVAL`.
+SearXNG sends queries to its upstream engines from your IP and spaces them using `MIXHOUND_SEARCH__SEARXNG_MIN_INTERVAL`.
+
+Discovery reuses past research and search results within the session's investigation. Public catalog data and page checks can also be shared between investigations. Set `"refresh": true` when creating a run to redo the research it needs and fetch fresh answers for the sources it visits.

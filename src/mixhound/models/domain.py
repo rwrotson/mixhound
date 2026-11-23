@@ -243,6 +243,7 @@ class DiscoveryRunInput(Record):
     message: str = ""
     settings: DiscoverySettings = Field(default_factory=DiscoverySettings)
     refinement: bool = False
+    refresh: bool = False
 
 
 class DiscoveryRun(DatedRecord):

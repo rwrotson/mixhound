@@ -9,6 +9,7 @@ from mixhound.tools.deps import ToolDeps
 from mixhound.tools.graph import expand, graph_neighbors
 from mixhound.tools.notes import record_candidate
 from mixhound.tools.orchestration import delegate_research, lookup_reference, verify_candidates
+from mixhound.tools.reuse import reuse_candidate
 from mixhound.tools.web import fetch_page, search_web
 
 
@@ -26,6 +27,7 @@ def build_orchestrator() -> Agent[ToolDeps, ResearchSummary]:
             fetch_page,
             verify_candidates,
             delegate_research,
+            reuse_candidate,
             record_candidate,
         ],
         capabilities=[history(), clock(), telemetry()],

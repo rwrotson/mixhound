@@ -162,6 +162,7 @@ class RunInputOut(ApiOut):
     message: str
     settings: SettingsOut
     refinement: bool
+    refresh: bool
 
 
 class RunMetricsOut(ApiOut):

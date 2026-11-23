@@ -151,9 +151,13 @@ class ResearchSteps:
             + self.skills.research_instructions(),
         )
         try:
-            return await self.agents.orchestrate(state, call, prompt + NOTES_REMINDER, workspace)
+            output = await self.agents.orchestrate(state, call, prompt + NOTES_REMINDER, workspace)
         except ResearchError as error:
-            return self._noted(state, error)
+            output = self._noted(state, error)
+            state.record_stage(call.label, output, complete=False)
+        else:
+            state.record_stage(call.label, output, complete=True)
+        return output
 
     @staticmethod
     def _noted(state: RunState, error: ResearchError) -> ResearchOutput:
@@ -202,10 +206,17 @@ class ResearchSteps:
                 metrics.cost_usd = usage.cost_usd
                 metrics.web_searches = usage.web_searches
         metrics.candidates = len(output.candidates)
+        state.record_stage(name, output, complete=metrics.failed is None)
         return output
 
     async def followup(self, state: RunState, result: DiscoveryResearchResult) -> None:
         """Ask a cheaper model for track pages the catalogs could not supply; verify each one."""
+        missing = [track for track in missing_links(result) if likely_result(state, track)][
+            :MAX_FOLLOWUP_TRACKS
+        ]
+        if not missing:
+            return
+        await self.verifier.reuse_links(state, missing)
         missing = [track for track in missing_links(result) if likely_result(state, track)][
             :MAX_FOLLOWUP_TRACKS
         ]

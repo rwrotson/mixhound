@@ -4,7 +4,7 @@ from pydantic_ai import RunContext
 from pydantic_ai.framing import register_tag, wrap
 
 from mixhound.services.ports import FetchError, SearchUnavailableError
-from mixhound.services.reading import focused_text, parse_page
+from mixhound.services.reading import focused_text, read_page
 from mixhound.tools.deps import ToolDeps
 
 MAX_QUERY = 400
@@ -76,12 +76,12 @@ async def fetch_page(ctx: RunContext[ToolDeps], url: str, focus: list[str] | Non
     cached = deps.state.pages.get(url)
     if cached is None:
         try:
-            final_url, body = await deps.toolbox.fetch.page(url, truncate=True)
+            cached = await read_page(deps.toolbox.fetch, url, deps.toolbox.cache)
         except FetchError as error:
             deps.failed_fetches += 1
             status = f" (HTTP {error.status})" if error.status else ""
             return f"Could not open {url}: {error.code}{status}."
-        cached = deps.state.pages[url] = (final_url, parse_page(body))
+        deps.state.pages[url] = cached
     final_url, page = cached
     names = _focus_names(deps, focus)
     text = focused_text(page, names)

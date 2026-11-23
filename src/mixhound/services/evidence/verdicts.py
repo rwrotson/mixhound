@@ -9,6 +9,7 @@ from mixhound.models.domain import (
 )
 from mixhound.services.evidence.links import has_sonic_evidence
 from mixhound.services.evidence.screening import Rejection
+from mixhound.services.exclusions import NO_EXCLUSIONS, Exclusions
 from mixhound.services.identity import canonical_name, normalize
 
 # Below this similarity estimate a candidate is shown only as a lead.
@@ -83,6 +84,7 @@ def publish_result(
     result: DiscoveryResearchResult,
     run_input: DiscoveryRunInput,
     confirmed: Collection[UUID],
+    exclusions: Exclusions = NO_EXCLUSIONS,
 ) -> list[Rejection]:
     """Decide verified results and leads from server-side evidence.
 
@@ -112,6 +114,11 @@ def publish_result(
 
     kept_leads: list[DiscoveryTrack] = []
     for track in sorted(leads, key=rank_score, reverse=True):
+        if exclusions.is_upgrade(track):
+            rejections.append(
+                Rejection(track.artist, track.title, "Previously shown lead", "dropped")
+            )
+            continue
         artist = normalize(canonical_name(track.artist))
         if per_artist.get(artist, 0) >= settings.max_per_artist:
             rejections.append(

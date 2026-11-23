@@ -1,5 +1,6 @@
 from datetime import UTC, datetime
 from pathlib import Path
+from uuid import uuid4
 
 import httpx
 import pytest
@@ -42,6 +43,7 @@ from deadwax import (
 from pydantic import SecretStr
 
 from mixhound.config import DeadwaxSettings
+from mixhound.infrastructure.cache import MemoryCache
 from mixhound.infrastructure.catalogs.deadwax import (
     CANDIDATE_FACETS,
     LINK_FACETS,
@@ -50,6 +52,7 @@ from mixhound.infrastructure.catalogs.deadwax import (
     open_catalog,
     recording,
 )
+from mixhound.services.cache import run_reuse
 from mixhound.services.ports import (
     CatalogCredit,
     CatalogEntity,
@@ -120,7 +123,21 @@ class FakeClient:
 
 def catalog(result: Dossier | Exception) -> tuple[DeadwaxCatalog, FakeClient]:
     client = FakeClient(result)
-    return DeadwaxCatalog(client), client  # type: ignore[arg-type]  # duck-typed Deadwax
+    return DeadwaxCatalog(client), client
+
+
+async def test_public_catalog_results_cross_investigations_and_refresh_uses_fresh_client() -> None:
+    first = FakeClient(dossier())
+    second = FakeClient(dossier(identity=RecordIdentity()))
+    adapter = DeadwaxCatalog(first, fresh=second, cache=MemoryCache())
+    for refresh in (False, False, True, False):
+        with run_reuse(uuid4(), refresh=refresh, hit=lambda _: None):
+            result = await adapter.reference("Radiohead", "Reckoner")
+            if not second.requests:
+                assert result is not None
+            else:
+                assert result is None
+    assert len(first.requests) == len(second.requests) == 1
 
 
 def test_identity_is_confirmed_by_catalogs_that_matched_artist_and_title() -> None:

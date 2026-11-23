@@ -24,7 +24,13 @@ async def run_events(run_id: UUID, runs: RunsDep) -> RunEventStream:
 async def create(session_id: UUID, payload: RunRequest, runs: RunsDep) -> RunOut:
     """Queue a research run for a session."""
     return RunOut.model_validate(
-        await runs.create(session_id, payload.instructions, payload.references, payload.settings)
+        await runs.create(
+            session_id,
+            payload.instructions,
+            payload.references,
+            payload.settings,
+            refresh=payload.refresh,
+        )
     )
 
 

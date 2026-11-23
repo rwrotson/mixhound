@@ -20,6 +20,7 @@ from mixhound.models.domain import (
     DiscoverySettings,
     Investigation,
 )
+from mixhound.models.investigation_research import InvestigationResearch
 from mixhound.services.errors import ConflictError
 from mixhound.services.graph.snapshot import GraphSnapshot
 
@@ -156,6 +157,45 @@ class FileInvestigationGraphs:
         lock = self.locks.setdefault(investigation_id, asyncio.Lock())
         async with lock:
             await self.store.run(write)
+
+
+class FileInvestigationResearch:
+    """Store one artifact file per run beneath its investigation."""
+
+    def __init__(self, store: FileStore) -> None:
+        self.store = store
+
+    def _path(self, investigation_id: UUID, run_id: UUID) -> Path:
+        directory = self.store.root / "investigations" / str(investigation_id) / "research"
+        return directory / f"{run_id}.json"
+
+    async def read(
+        self, investigation_id: UUID, run_ids: list[UUID]
+    ) -> list[InvestigationResearch]:
+        """Load available, valid artifacts in the requested order."""
+
+        def read() -> list[InvestigationResearch]:
+            records = []
+            for run_id in run_ids:
+                try:
+                    record = self.store.read(
+                        self._path(investigation_id, run_id), InvestigationResearch
+                    )
+                except StoredDataError:
+                    continue
+                if record is not None:
+                    records.append(record)
+            return records
+
+        return await self.store.run(read)
+
+    async def write(self, investigation_id: UUID, record: InvestigationResearch) -> None:
+        """Atomically store the run artifact."""
+        await self.store.run(
+            lambda: self.store.write(
+                self._path(investigation_id, record.run_id), record.model_dump_json()
+            )
+        )
 
 
 class FileSessions:

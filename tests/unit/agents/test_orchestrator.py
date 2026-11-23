@@ -1,9 +1,13 @@
+import asyncio
+from uuid import uuid4
+
 import pytest
 from pydantic_ai.messages import ModelMessage, ModelResponse
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pydantic_ai.usage import RequestUsage
 
 from mixhound.models.domain import SonicProfile
+from mixhound.models.investigation_research import InvestigationResearch, ResearchStage
 from mixhound.models.research import ResearchOutput
 from mixhound.services.research import ResearchError
 from mixhound.services.run_state import LlmUsage
@@ -70,6 +74,64 @@ async def test_orchestrator_needs_web_search() -> None:
         await runner.orchestrate(space.state, call(), "Orchestrate.", space)
 
     assert caught.value.code == "search_unavailable"
+
+
+async def test_orchestrator_reuses_stage_evidence_without_delegating_again() -> None:
+    seen_ref = str(uuid4())
+    past = candidate(title="Unshown", closest_reference_ids=[seen_ref])
+    artifact = InvestigationResearch(
+        run_id=uuid4(),
+        intent="earlier task",
+        references={seen_ref: "metadata:low|words|"},
+        stages=[
+            ResearchStage(
+                name="label_scene",
+                complete=False,
+                output=ResearchOutput(sonic_profile=SonicProfile(), candidates=[past]),
+            )
+        ],
+    )
+    script, seen = respond(
+        tools(("reuse_candidate", {"handle": "none"})),
+        tools(("reuse_candidate", {"handle": "p1"})),
+        tools(("reuse_candidate", {"handle": "p1", "score": 81, "rationale": "Quiet vocals"})),
+        final(),
+    )
+    runner, _ = agents(FunctionModel(script))
+    space, _, delegated = workspace(prior=[artifact])
+    state = space.state
+
+    answer = await runner.orchestrate(state, call(), "New task.", space)
+
+    assert "label_scene, partial" in seen[0]
+    assert "Unknown prior research handle" in seen[1]
+    assert "Supply a current score" in seen[2]
+    assert answer.candidates[0].similarity_score == 81
+    assert answer.candidates[0].closest_reference_ids == [str(LOW.id)]
+    assert answer.candidates[0].sources == past.sources
+    assert not delegated.calls
+    assert state.metrics.cache_hits == 1
+    assert state.metrics.llm_calls == 1
+
+
+@pytest.mark.parametrize("has_note", [True, False])
+async def test_cancelled_agent_keeps_interim_research_notes(has_note: bool) -> None:
+    calls = 0
+
+    async def cancel_after_note(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        nonlocal calls
+        calls += 1
+        if has_note and calls == 1:
+            return tools(NOTE)(info)
+        raise asyncio.CancelledError
+
+    runner, _ = agents(FunctionModel(cancel_after_note))
+    space, _, _ = workspace()
+    with pytest.raises(asyncio.CancelledError):
+        await runner.orchestrate(space.state, call(), "Orchestrate.", space)
+
+    expected = {"research": [candidate(title="Noted")]} if has_note else {}
+    assert space.state.draft_notes == expected
 
 
 async def costly(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:

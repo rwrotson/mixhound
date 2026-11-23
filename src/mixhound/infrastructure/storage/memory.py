@@ -3,6 +3,7 @@ from uuid import UUID
 
 from mixhound.infrastructure.storage.records import ACTIVE_STATUSES, check_run_update
 from mixhound.models.domain import DiscoveryRun, DiscoverySession, DiscoverySettings, Investigation
+from mixhound.models.investigation_research import InvestigationResearch
 from mixhound.services.graph.snapshot import GraphSnapshot
 
 
@@ -47,6 +48,27 @@ class MemoryInvestigationGraphs:
         snapshot = await self.get(investigation_id)
         change(snapshot)
         self.graphs[investigation_id] = snapshot
+
+
+class MemoryInvestigationResearch:
+    """Keep reusable research artifacts in process memory."""
+
+    def __init__(self) -> None:
+        self.records: dict[tuple[UUID, UUID], InvestigationResearch] = {}
+
+    async def read(
+        self, investigation_id: UUID, run_ids: list[UUID]
+    ) -> list[InvestigationResearch]:
+        """Return independent copies of the requested records."""
+        return [
+            record.model_copy(deep=True)
+            for run_id in run_ids
+            if (record := self.records.get((investigation_id, run_id))) is not None
+        ]
+
+    async def write(self, investigation_id: UUID, record: InvestigationResearch) -> None:
+        """Store a detached stage record."""
+        self.records[investigation_id, record.run_id] = record.model_copy(deep=True)
 
 
 class MemorySessions:

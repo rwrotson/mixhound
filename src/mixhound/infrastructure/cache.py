@@ -14,6 +14,10 @@ log = structlog.get_logger(__name__)
 MAX_ENTRIES = 20_000
 
 
+def _expired(expires: object, now: float) -> bool:
+    return expires is not None and (not isinstance(expires, int | float) or expires < now)
+
+
 class DiskCache:
     """Small on-disk cache with a time-to-live per entry."""
 
@@ -46,25 +50,28 @@ class DiskCache:
             entry = json.loads(path.read_text(encoding="utf-8"))
         except OSError, ValueError:
             return False, None
-        if not isinstance(entry, dict) or entry.get("expires", 0) < self.clock():
+        if not isinstance(entry, dict) or _expired(entry.get("expires", 0), self.clock()):
             path.unlink(missing_ok=True)
             return False, None
         return True, entry.get("value")
 
-    async def set(self, namespace: str, key: str, value: object, ttl: float) -> None:
+    async def set(self, namespace: str, key: str, value: object, ttl: float | None) -> None:
         """Store a value for a time-to-live; write failures are only logged."""
         if self.enabled:
             await asyncio.to_thread(self._set, namespace, key, value, ttl)
 
-    def _set(self, namespace: str, key: str, value: object, ttl: float) -> None:
+    def _set(self, namespace: str, key: str, value: object, ttl: float | None) -> None:
         path = self._path(namespace, key)
         temporary = path.with_name(f".{path.name}.{uuid4().hex}.tmp")
         try:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            temporary.write_text(
-                json.dumps({"expires": self.clock() + ttl, "value": value}, ensure_ascii=False),
-                encoding="utf-8",
-            )
+            path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
+                json.dump(
+                    {"expires": self.clock() + ttl if ttl is not None else None, "value": value},
+                    stream,
+                    ensure_ascii=False,
+                )
             os.replace(temporary, path)
         except (OSError, TypeError, ValueError) as error:
             log.info("cache_write_failed", namespace=namespace, error=str(error))
@@ -82,7 +89,8 @@ class DiskCache:
         now = self.clock()
         for index, path in enumerate(files):
             try:
-                expired = json.loads(path.read_text(encoding="utf-8")).get("expires", 0) < now
+                expires = json.loads(path.read_text(encoding="utf-8")).get("expires", 0)
+                expired = _expired(expires, now)
             except OSError, ValueError, AttributeError:
                 expired = True
             if expired or index < len(files) - MAX_ENTRIES:
@@ -94,16 +102,16 @@ class MemoryCache:
 
     def __init__(self, *, clock: Callable[[], float] = time.time) -> None:
         self.clock = clock
-        self.entries: dict[tuple[str, str], tuple[float, object]] = {}
+        self.entries: dict[tuple[str, str], tuple[float | None, object]] = {}
 
     async def get(self, namespace: str, key: str) -> tuple[bool, object]:
         """Return (found, value); expired entries count as missing."""
         entry = self.entries.get((namespace, key))
-        if entry is None or entry[0] < self.clock():
+        if entry is None or _expired(entry[0], self.clock()):
             self.entries.pop((namespace, key), None)
             return False, None
         return True, entry[1]
 
-    async def set(self, namespace: str, key: str, value: object, ttl: float) -> None:
+    async def set(self, namespace: str, key: str, value: object, ttl: float | None) -> None:
         """Store a value for a time-to-live."""
-        self.entries[namespace, key] = (self.clock() + ttl, value)
+        self.entries[namespace, key] = (self.clock() + ttl if ttl is not None else None, value)

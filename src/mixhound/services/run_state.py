@@ -12,6 +12,8 @@ from mixhound.models.domain import (
     DiscoveryTrack,
     RunMetrics,
 )
+from mixhound.models.investigation_research import InvestigationResearch, ResearchStage
+from mixhound.models.research import ResearchCandidate, ResearchOutput
 from mixhound.models.state import RunProgress
 from mixhound.services.errors import MixhoundError
 from mixhound.services.evidence import Rejection
@@ -125,6 +127,10 @@ class RunState:
     investigation_id: UUID | None = None
     investigation_graph: GraphSnapshot | None = None
     observed_graph: Graph | None = None
+    prior_research: list[InvestigationResearch] = field(default_factory=list)
+    research_stages: dict[str, ResearchStage] = field(default_factory=dict)
+    draft_notes: dict[str, list[ResearchCandidate]] = field(default_factory=dict)
+    checked_research: set[str] = field(default_factory=set)
     catalog_down: bool = False
     # Earlier proposals of the session, which the tools refuse as candidates.
     exclusions: Exclusions = NO_EXCLUSIONS
@@ -153,6 +159,7 @@ class RunState:
     research_started: float | None = None
     # Each agent call's usage by label.
     usage: dict[str, LlmUsage] = field(default_factory=dict)
+    reuse_counts: Counter[str] = field(default_factory=Counter)
     # The failure code that cut the research off and where the results stand in from instead;
     # None for a research that answered. The first cut-off wins.
     stopped: tuple[str, str] | None = None
@@ -236,3 +243,15 @@ class RunState:
             metrics.tool_calls[tool] = metrics.tool_calls.get(tool, 0) + count
         for tool, chars in usage.tool_chars.items():
             metrics.tool_chars[tool] = metrics.tool_chars.get(tool, 0) + chars
+
+    def reused(self, kind: str) -> None:
+        """Count reused work without attributing model usage to this run."""
+        self.metrics.cache_hits += 1
+        self.reuse_counts[kind] += 1
+
+    def record_stage(self, name: str, output: ResearchOutput, *, complete: bool) -> None:
+        """Keep a stage result for future investigation runs."""
+        if self.investigation_id is not None:
+            self.research_stages[name] = ResearchStage(
+                name=name, complete=complete, output=output.model_copy(deep=True)
+            )

@@ -76,7 +76,7 @@ class DiscoveryExecutor:
         """Let the orchestrator seed, research and check, then verify and publish as usual."""
         run = state.run
         with state.enter("prepare"):
-            state.exclusions = exclusions_from_history(history)
+            state.exclusions = exclusions_from_history(history, run.input)
             workspace = AgenticWorkspace(
                 state,
                 history,
@@ -164,6 +164,10 @@ class DiscoveryExecutor:
             await self.verifier.confirm_sources(state, result)
         with state.enter("link_search"):
             promote_album_sources(result)
+            if run_input.refresh:
+                await self.verifier.confirm_links(state, result)
+            else:
+                await self.verifier.discard_disproved_links(state, result)
         if missing_links(result):
             with state.enter("listening"):
                 await self.steps.followup(state, result)
@@ -173,7 +177,7 @@ class DiscoveryExecutor:
             await workspace.complete()
             await self.audio_matcher.compare(state, result, workspace.preparation)
         with state.enter("publish"):
-            state.rejections += publish_result(result, run_input, state.confirmed)
+            state.rejections += publish_result(result, run_input, state.confirmed, exclusions)
 
 
 async def _salvaging(
@@ -213,7 +217,11 @@ def _keep_salvage(state: RunState, code: str) -> None:
         screen_research_result(result, state.run.input, state.exclusions)
     except Exception:
         log.exception("discovery_salvage_screen_failed run=%s", state.run.id)
-    leads = result.results + result.unverified_leads
+    leads = [
+        track
+        for track in result.results + result.unverified_leads
+        if not state.exclusions.is_upgrade(track)
+    ]
     if not leads:
         return
     state.run.results = []
@@ -268,6 +276,7 @@ def _finish(state: RunState) -> dict[str, object]:
         **diagnostic,
         "partial": run.partial,
         "metrics": metrics.model_dump(mode="json"),
+        "reuse": dict(state.reuse_counts),
         **web,
         "rejections": [item.as_dict() for item in state.rejections],
     }

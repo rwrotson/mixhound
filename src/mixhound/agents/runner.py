@@ -1,3 +1,4 @@
+import asyncio
 from typing import Protocol
 
 import structlog
@@ -19,6 +20,7 @@ from mixhound.services.evidence import noted_output
 from mixhound.services.research import AgentCall, Effort, ResearchError
 from mixhound.services.run_state import RunState
 from mixhound.tools.deps import Toolbox, ToolDeps
+from mixhound.tools.reuse import prior_context
 
 MAX_DETAIL = 500
 
@@ -90,7 +92,7 @@ class PydanticResearchAgents:
     ) -> ResearchOutput:
         """Run a researching call; its answer is its notes, corrected by its summary."""
         deps = ToolDeps(state, call, self.toolbox, workspace=workspace)
-        summary = await self._run(agent, deps, prompt)
+        summary = await self._run(agent, deps, prompt + prior_context(deps))
         noted = noted_output(list(deps.notes.values()), summary)
         log.info(
             "research_summary",
@@ -125,11 +127,16 @@ class PydanticResearchAgents:
                     usage=usage,
                     timeout=call.seconds,
                 )
+            except asyncio.CancelledError:
+                if deps.notes:
+                    state.draft_notes[call.label] = list(deps.notes.values())
+                raise
             except Exception as error:
                 state.answers[call.label] = _answer(messages)
                 notes = list(deps.notes.values())
                 if notes:
                     state.notes[call.label] = [note.model_dump_json() for note in notes]
+                    state.draft_notes[call.label] = notes
                 raise ResearchError(
                     failure_code(error),
                     str(error)[-MAX_DETAIL:],

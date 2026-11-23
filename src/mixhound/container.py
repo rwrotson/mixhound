@@ -10,6 +10,7 @@ from mixhound.agents.condenser import PageCondenser
 from mixhound.agents.runner import PydanticResearchAgents
 from mixhound.config import SearchSettings, Settings
 from mixhound.infrastructure.cache import DiskCache, MemoryCache
+from mixhound.infrastructure.cached_pages import CachedPages
 from mixhound.infrastructure.catalogs.deadwax import DEFAULT_SOURCES, open_catalog
 from mixhound.infrastructure.ffmpeg import FfmpegDecoder
 from mixhound.infrastructure.http import FetchPolicy, PageFetcher, open_http_client
@@ -24,6 +25,7 @@ from mixhound.infrastructure.skills import load_catalog
 from mixhound.infrastructure.storage.files import (
     FileDiagnostics,
     FileInvestigationGraphs,
+    FileInvestigationResearch,
     FileInvestigations,
     FileRuns,
     FileSessions,
@@ -32,6 +34,7 @@ from mixhound.infrastructure.storage.files import (
 from mixhound.infrastructure.storage.memory import (
     MemoryDiagnostics,
     MemoryInvestigationGraphs,
+    MemoryInvestigationResearch,
     MemoryInvestigations,
     MemoryRuns,
     MemorySessions,
@@ -41,6 +44,7 @@ from mixhound.memory.repository import (
     DiagnosticsRepository,
     InvestigationGraphRepository,
     InvestigationRepository,
+    InvestigationResearchRepository,
     RunRepository,
     SessionRepository,
 )
@@ -77,6 +81,7 @@ class Repositories:
     diagnostics: DiagnosticsRepository
     investigations: InvestigationRepository
     graphs: InvestigationGraphRepository[GraphSnapshot]
+    research: InvestigationResearchRepository
 
 
 @dataclass(frozen=True)
@@ -109,6 +114,7 @@ def open_repositories(settings: Settings) -> Repositories:
             MemoryDiagnostics(),
             MemoryInvestigations(),
             MemoryInvestigationGraphs(),
+            MemoryInvestigationResearch(),
         )
     store = FileStore(settings.data_dir / "store")
     return Repositories(
@@ -117,6 +123,7 @@ def open_repositories(settings: Settings) -> Repositories:
         FileDiagnostics(store),
         FileInvestigations(store),
         FileInvestigationGraphs(store),
+        FileInvestigationResearch(store),
     )
 
 
@@ -169,7 +176,7 @@ async def _open_search(
             )
         )
     search = engines[0] if len(engines) == 1 else FallbackSearch(engines[0], engines[1])
-    return CachedSearch(search, cache)
+    return CachedSearch(search, cache, private=True)
 
 
 @asynccontextmanager
@@ -180,11 +187,13 @@ async def open_container(settings: Settings) -> AsyncIterator[Container]:
     async with AsyncExitStack() as stack:
         skills = load_catalog(settings.skills_dir)
         client = await stack.enter_async_context(open_http_client(settings.http))
-        catalog = await stack.enter_async_context(open_catalog(settings.deadwax, settings.data_dir))
         cache: Cache = (
             DiskCache(settings.data_dir / "cache", enabled=settings.cache.enabled)
             if settings.storage.backend == "files"
             else MemoryCache()
+        )
+        catalog = await stack.enter_async_context(
+            open_catalog(settings.deadwax, settings.data_dir, cache)
         )
         search = await _open_search(settings.search, cache, stack)
         owner = settings.storage.backend == "memory" or stack.enter_context(
@@ -193,7 +202,7 @@ async def open_container(settings: Settings) -> AsyncIterator[Container]:
         queue = AsyncioRunQueue(max_pending=settings.queue.max_pending)
         models = ModelFactory(settings.llm, os.environ)
         stack.push_async_callback(models.aclose)
-        pages = PageFetcher(client, FetchPolicy.from_settings(settings.http))
+        pages = CachedPages(PageFetcher(client, FetchPolicy.from_settings(settings.http)), cache)
         decoder = FfmpegDecoder()
         verifier = ResultVerifier(catalog, PageInspector(pages), cache)
         audio = AudioAnalyzer(pages, decoder, cache) if decoder.available() else None
@@ -202,11 +211,12 @@ async def open_container(settings: Settings) -> AsyncIterator[Container]:
                 models,
                 skills.get(CONDENSE_SKILL).instructions(),
                 settings.reading.condense_threshold,
+                cache=cache,
             )
             if settings.reading.condense
             else None
         )
-        agents = PydanticResearchAgents(models, Toolbox(pages, catalog, search, condenser))
+        agents = PydanticResearchAgents(models, Toolbox(pages, catalog, search, condenser, cache))
         repositories = open_repositories(settings)
         investigations = InvestigationService(repositories.investigations)
         catalog_sources = settings.deadwax.sources
@@ -230,6 +240,7 @@ async def open_container(settings: Settings) -> AsyncIterator[Container]:
             events=RunEvents(),
             investigations=investigations,
             graphs=InvestigationGraphs(repositories.graphs),
+            research=repositories.research,
             owner=owner,
         )
         stack.push_async_callback(runs.shutdown)

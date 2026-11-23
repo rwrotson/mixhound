@@ -6,7 +6,7 @@ from typing import Protocol
 
 from mixhound.models.research import ResearchCandidate
 from mixhound.services.agentic import AgenticWorkspace
-from mixhound.services.ports import PageFetch, TrackCatalog, WebSearch
+from mixhound.services.ports import Cache, PageFetch, TrackCatalog, WebSearch
 from mixhound.services.reading import PageText
 from mixhound.services.research import AgentCall
 from mixhound.services.run_state import RunState
@@ -41,6 +41,7 @@ class Toolbox:
     search: WebSearch | None = None
     # Condenses long pages in researching calls; None leaves them shortened only.
     condenser: Condenser | None = None
+    cache: Cache | None = None
 
 
 @dataclass

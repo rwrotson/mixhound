@@ -4,10 +4,10 @@ from dataclasses import dataclass
 from uuid import UUID
 
 from mixhound.memory.context import RunHistory
-from mixhound.models.domain import DiscoveryRun, DiscoveryTrack, SonicProfile
+from mixhound.models.domain import DiscoveryRun, DiscoveryRunInput, DiscoveryTrack, SonicProfile
 from mixhound.services.budgets import DEPTH_BUDGETS, DepthBudget
-from mixhound.services.exclusions import Exclusions, metadata_key
-from mixhound.services.identity import canonical_name, normalize
+from mixhound.services.exclusions import Exclusions, identifier_keys, identity_keys, metadata_key
+from mixhound.services.identity import canonical_name, normalize, recording_key
 from mixhound.services.preparation import Preparation, compact_lead
 
 MAX_FEEDBACK_ITEMS = 40
@@ -76,14 +76,54 @@ def _bounded_feedback(feedback: list[dict[str, object]]) -> list[dict[str, objec
     return bounded
 
 
-def exclusions_from_history(history: RunHistory) -> Exclusions:
+def exclusions_from_history(
+    history: RunHistory, run_input: DiscoveryRunInput | None = None
+) -> Exclusions:
     """Recordings and artists proposed by any earlier run."""
+    blocked_upgrades = {
+        key for prior in history.runs for track in prior.results for key in identity_keys(track)
+    }
+    if run_input is not None:
+        blocked_upgrades.update(_excluded_feedback(run_input.feedback))
+    upgrades = {
+        key
+        for prior in history.runs
+        for track in prior.unverified_leads
+        for key in identity_keys(track)
+    }
     return Exclusions(
         prior_keys=frozenset(metadata_key(track) for track in history.tracks),
         prior_artists=frozenset(
             normalize(canonical_name(track.artist)) for track in history.tracks
         ),
+        upgrade_keys=frozenset(upgrades - blocked_upgrades),
+        prior_identifiers=frozenset(
+            key
+            for track in history.tracks
+            for key in identifier_keys(track.external_recording_id, track.isrc)
+        ),
     )
+
+
+def _excluded_feedback(feedback: list[dict[str, object]]) -> set[str]:
+    keys = set()
+    for item in feedback:
+        artist, title = item.get("artist"), item.get("title")
+        version = item.get("version_qualifier")
+        if item.get("excluded") and isinstance(artist, str) and isinstance(title, str):
+            keys.add(
+                recording_key(
+                    artist, title, qualifier=version if isinstance(version, str) else None
+                )
+            )
+            external, isrc = item.get("external_recording_id"), item.get("isrc")
+            keys.update(
+                identifier_keys(
+                    external if isinstance(external, str) else None,
+                    isrc if isinstance(isrc, str) else None,
+                )
+            )
+    return keys
 
 
 def _previous_profile(previous: list[DiscoveryRun], session_id: UUID) -> SonicProfile | None:
@@ -144,7 +184,7 @@ def build_context(
     Pass a strategy share to build the delegated researcher's prompt.
     """
     tracks = history.tracks
-    exclusions = exclusions_from_history(history)
+    exclusions = exclusions_from_history(history, run.input)
     excluded = excluded_artists(run, tracks)
     settings = run.input.settings
     budget = share.budget if share else DEPTH_BUDGETS[settings.depth]

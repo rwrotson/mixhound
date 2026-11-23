@@ -8,7 +8,7 @@ from mixhound.models.domain import (
     DiscoveryTrack,
 )
 from mixhound.services.errors import MixhoundError
-from mixhound.services.exclusions import NO_EXCLUSIONS, Exclusions, metadata_key
+from mixhound.services.exclusions import NO_EXCLUSIONS, Exclusions, identity_keys
 from mixhound.services.identity import normalize, recording_key
 
 
@@ -19,15 +19,6 @@ class ResearchEvidenceError(MixhoundError, ValueError):
 def _http_url(url: str) -> bool:
     parts = urlsplit(url)
     return parts.scheme in {"http", "https"} and bool(parts.hostname) and not parts.username
-
-
-def _key(track: DiscoveryTrack) -> str:
-    return recording_key(
-        track.artist,
-        track.title,
-        qualifier=track.version_qualifier,
-        external_recording_id=track.external_recording_id,
-    )
 
 
 @dataclass
@@ -129,10 +120,10 @@ def _correct_playback(track: DiscoveryTrack, screen: _Screen) -> None:
 def _exclusion(track: DiscoveryTrack, screen: _Screen, seen: set[str]) -> str | None:
     """Return why a recording must not be shown at all."""
     artist = normalize(track.artist)
-    key, meta = _key(track), metadata_key(track)
-    if not artist or not normalize(track.title) or key in seen or meta in seen:
+    keys = identity_keys(track)
+    if not artist or not normalize(track.title) or keys & seen:
         return "Missing recording identity or duplicate"
-    seen.update((key, meta))
+    seen.update(keys)
     if "cover" in normalize(track.version_qualifier or "") and not (
         track.original_artist and track.original_title
     ):
@@ -150,7 +141,7 @@ def exclusion_reason(
     """Return why the run settings or the session history exclude a recording."""
     artist = normalize(track.artist)
     return _settings_exclusion(track, artist, run_input.settings) or _repeat_exclusion(
-        artist, {_key(track), metadata_key(track)}, run_input, exclusions
+        artist, identity_keys(track), run_input, exclusions
     )
 
 
@@ -182,7 +173,7 @@ def _repeat_exclusion(
     }
     if keys & reference_keys:
         return "Reference recording"
-    if keys & exclusions.prior_keys:
+    if exclusions.blocks(keys):
         return "Previously proposed recording"
     if settings.exclude_reference_artists and artist in {
         normalize(ref.artist) for ref in references

@@ -20,13 +20,14 @@ CODEC = CacheCodec[list[SearchHit]](keep=bool, encode=_encode, decode=_decode)
 class CachedSearch:
     """Reuses a day-old answer to the same query instead of asking upstream again."""
 
-    def __init__(self, search: WebSearch, cache: Cache) -> None:
+    def __init__(self, search: WebSearch, cache: Cache, *, private: bool = False) -> None:
         self.inner = search
         self.cache = cache
+        self.space = CacheSpace("web-search-v2", DAY, private=True) if private else SEARCHES
 
     async def search(self, query: str, *, count: int | None = None) -> list[SearchHit]:
         """Return cached results for the query, searching only on a miss."""
         key = f"{count or 0}:{query.strip().casefold()}"
         return await remember(
-            self.cache, SEARCHES, key, lambda: self.inner.search(query, count=count), CODEC
+            self.cache, self.space, key, lambda: self.inner.search(query, count=count), CODEC
         )

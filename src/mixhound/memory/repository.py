@@ -3,6 +3,7 @@ from typing import Protocol
 from uuid import UUID
 
 from mixhound.models.domain import DiscoveryRun, DiscoverySession, DiscoverySettings, Investigation
+from mixhound.models.investigation_research import InvestigationResearch
 
 
 class InvestigationRepository(Protocol):
@@ -30,6 +31,20 @@ class InvestigationGraphRepository[Snapshot](Protocol):
 
     async def update(self, investigation_id: UUID, change: Callable[[Snapshot], None]) -> None:
         """Apply an update to the latest snapshot and commit it atomically."""
+        ...
+
+
+class InvestigationResearchRepository(Protocol):
+    """Stores research artifacts separately from temporary diagnostics."""
+
+    async def read(
+        self, investigation_id: UUID, run_ids: list[UUID]
+    ) -> list[InvestigationResearch]:
+        """Load the corresponding artifacts of an investigation."""
+        ...
+
+    async def write(self, investigation_id: UUID, record: InvestigationResearch) -> None:
+        """Store a run's stage results and partial notes."""
         ...
 
 

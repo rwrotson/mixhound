@@ -6,18 +6,29 @@ from typing import Protocol
 from uuid import UUID
 
 from mixhound.memory.context import RunHistory, feedback_snapshot, run_history
-from mixhound.memory.repository import DiagnosticsRepository, RunRepository, SessionRepository
+from mixhound.memory.repository import (
+    DiagnosticsRepository,
+    InvestigationResearchRepository,
+    RunRepository,
+    SessionRepository,
+)
 from mixhound.models.domain import (
     DiscoveryReference,
     DiscoveryRun,
     DiscoveryRunInput,
     DiscoverySettings,
+    SonicProfile,
     now_utc,
 )
+from mixhound.models.investigation_research import InvestigationResearch, ResearchStage
+from mixhound.models.research import ResearchOutput
 from mixhound.models.state import RunProgress, RunStatusEvent
+from mixhound.services.cache import run_reuse
 from mixhound.services.errors import ConflictError, InvalidInputError
+from mixhound.services.exclusions import metadata_key
 from mixhound.services.investigations import InvestigationGraphs, InvestigationService
 from mixhound.services.ports import RunQueue
+from mixhound.services.research_reuse import reference_keys, research_intent
 from mixhound.services.run_events import RunEvents
 from mixhound.services.run_state import RunState
 from mixhound.services.sessions import require_run, require_session
@@ -63,6 +74,7 @@ class RunService:
         events: RunEvents,
         investigations: InvestigationService | None = None,
         graphs: InvestigationGraphs | None = None,
+        research: InvestigationResearchRepository | None = None,
         owner: bool = True,
         follow_seconds: float = FOLLOW_SECONDS,
     ) -> None:
@@ -74,6 +86,7 @@ class RunService:
         self.events = events
         self.investigations = investigations
         self.graphs = graphs
+        self.research = research
         # False when another process owns the stored runs: this one must not change them.
         self.owner = owner
         self.follow_seconds = follow_seconds
@@ -94,6 +107,8 @@ class RunService:
         instructions: str,
         references: list[DiscoveryReference],
         settings: DiscoverySettings,
+        *,
+        refresh: bool = False,
     ) -> DiscoveryRun:
         """Snapshot the session's feedback and queue a new run."""
         async with self.lock:
@@ -120,6 +135,7 @@ class RunService:
                     settings=settings,
                     feedback=await feedback_snapshot(self.runs, session),
                     refinement=bool(session.run_ids),
+                    refresh=refresh,
                 ),
             )
             # The job waits for this lock, so it starts only after the run is stored.
@@ -249,6 +265,7 @@ class RunService:
             session = await require_session(self.sessions, run.session_id)
             history = await run_history(self.sessions, self.runs, run)
             state.investigation_id = session.investigation_id
+            await self._load_research(state, history)
             if self.graphs is not None and state.investigation_id is not None:
                 try:
                     state.investigation_graph = await self.graphs.load(
@@ -265,7 +282,52 @@ class RunService:
             run.failure_message = f"{type(error).__name__}: {error}"[:500]
             run.finished_at = now_utc()
             return {}
-        return await self.executor.execute(state, history)
+        with run_reuse(state.investigation_id, refresh=run.input.refresh, hit=state.reused):
+            return await self.executor.execute(state, history)
+
+    async def _load_research(self, state: RunState, history: RunHistory) -> None:
+        project = state.investigation_id
+        if self.research is None or project is None or state.run.input.refresh:
+            return
+        prior = sorted(history.runs, key=lambda item: item.created_at, reverse=True)
+        current = set(reference_keys(state.run).values())
+        ids = [
+            run.id
+            for run in prior
+            if history.investigations.get(run.session_id) == project
+            and current.intersection(reference_keys(run).values())
+        ]
+        try:
+            state.prior_research = await self.research.read(project, ids)
+        except Exception:
+            log.exception("investigation_research_read_failed run=%s", state.run.id)
+
+    async def _save_research(self, state: RunState) -> None:
+        project = state.investigation_id
+        if self.research is None or project is None:
+            return
+        stages = dict(state.research_stages)
+        for name, notes in state.draft_notes.items():
+            if name not in stages:
+                stages[name] = ResearchStage(
+                    name=name,
+                    complete=False,
+                    output=ResearchOutput(sonic_profile=SonicProfile(), candidates=notes),
+                )
+        if not stages:
+            return
+        run = state.run
+        record = InvestigationResearch(
+            run_id=run.id,
+            intent=research_intent(run),
+            references=reference_keys(run),
+            stages=list(stages.values()),
+            verified=state.checked_research | {metadata_key(track) for track in run.results},
+        )
+        try:
+            await self.research.write(project, record)
+        except Exception:
+            log.exception("investigation_research_write_failed run=%s", run.id)
 
     async def _finish(self, state: RunState, diagnostic: dict[str, object]) -> None:
         """Store the diagnostic, then the run; a diagnostic failure does not fail the run."""
@@ -276,6 +338,8 @@ class RunService:
             except Exception:
                 log.exception("run_diagnostic_write_failed run=%s", run.id)
         saved = await self._store(run)
+        if saved:
+            await self._save_research(state)
         if saved and self.graphs is not None and state.investigation_id is not None:
             try:
                 await self.graphs.save(state.investigation_id, run, state.observed_graph)

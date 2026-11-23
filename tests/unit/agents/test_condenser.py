@@ -1,5 +1,6 @@
 import asyncio
 import json
+from uuid import UUID, uuid4
 
 import pytest
 from pydantic_ai.messages import (
@@ -14,6 +15,8 @@ from structlog.testing import capture_logs
 
 from mixhound.agents import condenser as condenser_module
 from mixhound.agents.condenser import PageCondenser
+from mixhound.infrastructure.cache import MemoryCache
+from mixhound.services.cache import run_reuse
 from mixhound.services.reading import PageText
 from tests.support.agents import tool_deps
 from tests.unit.agents.test_runner import FakeModels
@@ -97,3 +100,23 @@ async def test_hung_condensing_times_out(monkeypatch: pytest.MonkeyPatch) -> Non
     pages, _ = condenser(FunctionModel(hung))
 
     assert await pages.condense(tool_deps(), URL, PAGE, TEXT, []) is None
+
+
+async def test_condensing_reuse_is_private_and_refresh_recomputes() -> None:
+    model = answer({"gist": ["Festival"], "mentions": [VERIFIED]})
+    cache = MemoryCache()
+    project = uuid4()
+    pages = PageCondenser(FakeModels(model), "Condense.", 0, cache=cache)
+
+    async def run(project_id: UUID, *, refresh: bool = False) -> tuple[str | None, int, int]:
+        deps = tool_deps()
+        with run_reuse(project_id, refresh=refresh, hit=deps.state.reused):
+            found = await pages.condense(deps, URL, PAGE, TEXT, ["Hood"])
+        return found, deps.state.metrics.llm_calls, deps.state.metrics.cache_hits
+
+    found, first, misses = await run(project)
+    assert found is not None
+    assert (first, misses) == (1, 0)
+    assert await run(project) == (found, 0, 1)
+    assert await run(uuid4()) == (found, 1, 0)
+    assert await run(project, refresh=True) == (found, 1, 0)

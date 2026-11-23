@@ -60,6 +60,7 @@ class RunRequest(BaseModel):
     instructions: str
     references: list[DiscoveryReference]
     settings: DiscoverySettings
+    refresh: bool = False
 
 
 class FeedbackIn(BaseModel):

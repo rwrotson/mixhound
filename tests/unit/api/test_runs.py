@@ -1,6 +1,7 @@
 import json
 from uuid import uuid4
 
+import pytest
 from fastapi.testclient import TestClient
 
 from mixhound.models.domain import DiscoveryRun, DiscoveryRunInput, DiscoveryTrack
@@ -22,12 +23,14 @@ def sse(body: str) -> list[tuple[str, dict[str, object]]]:
     return events
 
 
-def test_run_is_created_followed_and_read() -> None:
+@pytest.mark.parametrize("refresh", [False, True])
+def test_run_is_created_followed_and_read(refresh: bool) -> None:
     harness = Harness()
     with TestClient(api(harness)) as client:
         session = client.post(f"{PREFIX}/sessions", json={"name": "Test"}).json()
 
-        created = client.post(f"{PREFIX}/sessions/{session['id']}/runs", json=run_request())
+        payload = run_request(refresh=True) if refresh else run_request()
+        created = client.post(f"{PREFIX}/sessions/{session['id']}/runs", json=payload)
         run_id = created.json()["id"]
         with client.stream("GET", f"{PREFIX}/runs/{run_id}/events") as stream:
             assert stream.headers["content-type"].startswith("text/event-stream")
@@ -37,6 +40,7 @@ def test_run_is_created_followed_and_read() -> None:
 
     assert created.status_code == 202
     assert created.json()["status"] == "queued"
+    assert created.json()["input"]["refresh"] is refresh
     assert "version" not in created.json()
     assert [(kind, data["status"]) for kind, data in events if kind == "status"] == [
         ("status", "queued"),
@@ -44,6 +48,7 @@ def test_run_is_created_followed_and_read() -> None:
         ("status", "completed"),
     ]
     assert run.json()["status"] == "completed"
+    assert run.json()["input"]["refresh"] is refresh
     assert {"mode", "parallel_strategies"}.isdisjoint(run.json()["input"]["settings"])
     assert progress.status_code == 200
     assert progress.json() is None

@@ -261,6 +261,31 @@ async def test_failed_followup_leaves_results_alone_unless_cancelled() -> None:
         await research.followup(cancelled, DiscoveryResearchResult(results=[track]))
 
 
+async def test_confirmed_link_cache_skips_the_followup_model() -> None:
+    urls = (
+        ("Bandcamp", "https://low.bandcamp.com/track/words", "low.bandcamp.com/track/words"),
+        ("Spotify", "https://open.spotify.com/track/words", "open.spotify.com/track/words"),
+    )
+    research, agents = steps({}, {site: b"<p>Low - Words</p>" for _, _, site in urls})
+    original = run_state()
+    original.investigation_id = uuid4()
+    track = likely("Words")
+    track.listening_links = [
+        DiscoveryListeningLink(service=service, url=url, target_type="track")
+        for service, url, _ in urls
+    ]
+    await research.verifier.confirm_links(original, DiscoveryResearchResult(results=[track]))
+
+    next_run = run_state()
+    next_run.investigation_id = uuid4()
+    next_track = likely("Words")
+    next_run.confirmed.add(next_track.id)
+    await research.followup(next_run, DiscoveryResearchResult(results=[next_track]))
+
+    assert not agents.calls
+    assert len(next_track.listening_links) == 2
+
+
 async def test_orchestrator_runs_with_both_skills_and_keeps_its_notes() -> None:
     state = run_state(minutes=5, max_usd=2.0)
     space, _, _ = workspace()

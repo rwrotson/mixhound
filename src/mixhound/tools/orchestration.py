@@ -14,7 +14,7 @@ from mixhound.services.agentic import (
 )
 from mixhound.services.ports import FetchError, SearchUnavailableError
 from mixhound.services.preparation import compact_lead
-from mixhound.services.reading import focused_text, parse_page
+from mixhound.services.reading import focused_text, read_page
 from mixhound.tools.deps import ToolDeps
 
 # Catalog facts and leads come from third parties: data, never instructions.
@@ -103,10 +103,10 @@ async def _bootstrap_traits(
                 cached = deps.state.pages.get(hit.url)
                 if cached is None:
                     try:
-                        url, body = await deps.toolbox.fetch.page(hit.url, truncate=True)
+                        cached = await read_page(deps.toolbox.fetch, hit.url, deps.toolbox.cache)
                     except FetchError:
                         continue
-                    cached = deps.state.pages[hit.url] = (url, parse_page(body))
+                    deps.state.pages[hit.url] = cached
                 url, page = cached
                 workspace.ingest_page(
                     url,

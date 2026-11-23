@@ -12,6 +12,7 @@ from mixhound.models.domain import (
     DiscoveryTrack,
 )
 from mixhound.services import verification
+from mixhound.services.cache import run_reuse
 from mixhound.services.pages import PageInspector
 from mixhound.services.ports import CatalogLink, CatalogPage, CatalogRecording, FetchError
 from mixhound.services.run_state import RunCancelledError, RunState
@@ -30,6 +31,42 @@ def verifier(
 ) -> tuple[ResultVerifier, FakeFetch, MemoryCache]:
     fetch, cache = FakeFetch(pages or {}), MemoryCache()
     return ResultVerifier(catalog or FakeCatalog(), PageInspector(fetch), cache), fetch, cache
+
+
+async def test_verified_links_are_reused_and_revoked_on_explicit_refresh() -> None:
+    url = "https://low.bandcamp.com/track/words"
+    check, fetch, _ = verifier(pages={"low.bandcamp.com/track/words": PAGE})
+    first = state()
+    first.investigation_id = uuid4()
+    track = DiscoveryTrack(
+        artist="Low",
+        title="Words",
+        listening_links=[DiscoveryListeningLink(url=url, service="Bandcamp", target_type="track")],
+    )
+    await check.confirm_links(first, DiscoveryResearchResult(results=[track]))
+    assert track.listening_links[0].reachable is True
+    second = state()
+    second.investigation_id = uuid4()
+    reused = DiscoveryTrack(artist="Low", title="Words")
+    await check.reuse_links(second, [reused])
+    assert reused.listening_links[0].url == url
+    assert len(fetch.requests) == 1
+
+    second.run.input.refresh = True
+    fetch.replies["low.bandcamp.com/track/words"] = FetchError("gone", 410)
+    with run_reuse(second.investigation_id, refresh=True, hit=second.reused):
+        await check.confirm_links(second, DiscoveryResearchResult(results=[reused]))
+    assert reused.listening_links[0].reachable is False
+    latest = DiscoveryTrack(artist="Low", title="Words")
+    await check.reuse_links(first, [latest])
+    assert latest.listening_links == []
+    latest.listening_links = [
+        DiscoveryListeningLink(url=url, service="Bandcamp", target_type="track", reachable=True)
+    ]
+    first.trust(latest, url)
+    await check.discard_disproved_links(first, DiscoveryResearchResult(results=[latest]))
+    assert latest.listening_links[0].reachable is False
+    assert len(fetch.requests) == 2
 
 
 def test_only_confirmed_bandcamp_album_becomes_listening_link() -> None:

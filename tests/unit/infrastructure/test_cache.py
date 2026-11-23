@@ -1,5 +1,6 @@
 import json
 import os
+import stat
 from pathlib import Path
 
 import pytest
@@ -29,6 +30,16 @@ async def test_disabled_disk_cache_stores_nothing(tmp_path: Path) -> None:
 
     assert await cache.get("ns", "a") == (False, None)
     assert not any(tmp_path.iterdir())
+
+
+async def test_non_expiring_disk_cache_survives_restart_and_prune(tmp_path: Path) -> None:
+    cache = DiskCache(tmp_path, clock=lambda: 1_000.0)
+    await cache.set("investigation-digest", "key", {"digest": "verified"}, None)
+    reopened = DiskCache(tmp_path, clock=lambda: 1_000_000_000.0)
+    await reopened.prune()
+    assert await reopened.get("investigation-digest", "key") == (True, {"digest": "verified"})
+    path = next(tmp_path.rglob("*.json"))
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
 
 
 async def test_unreadable_and_unserializable_entries_are_misses(tmp_path: Path) -> None:

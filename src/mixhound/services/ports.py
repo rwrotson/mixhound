@@ -334,8 +334,8 @@ class Cache(Protocol):
         """Return (found, value); expired or unreadable entries count as missing."""
         ...
 
-    async def set(self, namespace: str, key: str, value: object, ttl: float) -> None:
-        """Store a value for `ttl` seconds."""
+    async def set(self, namespace: str, key: str, value: object, ttl: float | None) -> None:
+        """Store a value until its TTL elapses, or keep it without expiry."""
         ...
 
 

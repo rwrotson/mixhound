@@ -195,7 +195,7 @@ class LeadPool:
             or artist in self.excluded
             or key in self.seen
             or key in self.reference_keys
-            or key in self.exclusions.prior_keys
+            or self.exclusions.blocks({key})
             or self.per_artist.get(artist, 0) >= MAX_SIMILAR_PER_ARTIST
             or (item.title is None and artist in self.reference_artists)
         ):

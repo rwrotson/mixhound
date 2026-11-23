@@ -2,10 +2,16 @@ import json
 import re
 from collections.abc import Iterable
 from dataclasses import dataclass
+from hashlib import sha256
 from html.parser import HTMLParser
+from urllib.parse import urlsplit
+
+from pydantic import TypeAdapter
 
 from mixhound.models.research import PageDigest
+from mixhound.services.cache import CacheSpace, remember, typed_codec
 from mixhound.services.identity import contains_words, fold, normalize
+from mixhound.services.ports import Cache, PageFetch
 
 PAGE_TEXT_LIMIT = 20_000
 # What a focused page is shortened to: paragraphs naming the focus, then the page's start.
@@ -118,6 +124,26 @@ class PageText:
         """Header and body as one text."""
         header = "\n".join(self.header)
         return f"{header}\n\n{self.body}".strip() if header else self.body
+
+
+_PARSED_PAGE = typed_codec(TypeAdapter(PageText))
+
+
+async def read_page(fetch: PageFetch, url: str, cache: Cache | None) -> tuple[str, PageText]:
+    """Fetch a page and reuse parsing work for identical response bytes."""
+    final, body = await fetch.page(url, truncate=True)
+    if cache is None:
+        return final, parse_page(body)
+    urls = (urlsplit(url), urlsplit(final))
+    space = CacheSpace(
+        "parsed-page-v1", None, private=any(item.query or item.username for item in urls)
+    )
+
+    async def compute() -> PageText:
+        return parse_page(body)
+
+    parsed = await remember(cache, space, sha256(body).hexdigest(), compute, _PARSED_PAGE)
+    return final, parsed
 
 
 def _cap(text: str, limit: int) -> str:

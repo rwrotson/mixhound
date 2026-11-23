@@ -12,6 +12,7 @@ from mixhound.models.domain import (
     DiscoveryRun,
     DiscoveryRunInput,
     DiscoverySettings,
+    DiscoveryTrack,
     SonicProfile,
 )
 from mixhound.models.research import (
@@ -94,6 +95,42 @@ def run_state(*, cancelled: bool = False, **settings: object) -> RunState:
 
 
 HISTORY = RunHistory(runs=[], tracks=[])
+
+
+async def test_shown_lead_is_only_repeated_as_first_verified_result() -> None:
+    old_lead = DiscoveryTrack(artist="Low", title="Words")
+    prior = DiscoveryRun(
+        session_id=uuid4(),
+        input=DiscoveryRunInput(),
+        status="completed",
+        unverified_leads=[old_lead],
+    )
+    history = RunHistory([prior], [old_lead])
+    links = LinkSearchOutput(links=[])
+    insufficient = words()
+    insufficient.candidates[0].similarity_score = 15
+    rejected = run_state()
+    flow, _ = discovery({"research": insufficient, "listening": links})
+    await flow.execute(rejected, history)
+    assert not rejected.run.results
+    assert not rejected.run.unverified_leads
+
+    promoted = run_state()
+    flow, _ = discovery({"research": words(), "listening": links})
+    await flow.execute(promoted, history)
+    assert [track.title for track in promoted.run.results] == ["Words"]
+
+    repeated = run_state()
+    history = RunHistory([prior, promoted.run], [old_lead, *promoted.run.results])
+    await flow.execute(repeated, history)
+    assert not repeated.run.results
+    assert not repeated.run.unverified_leads
+
+    excluded = run_state()
+    excluded.run.input.feedback = [{"artist": "Low", "title": "Words", "excluded": True}]
+    await flow.execute(excluded, RunHistory([prior], [old_lead]))
+    assert not excluded.run.results
+    assert not excluded.run.unverified_leads
 
 
 async def test_confirmed_result_with_sonic_evidence_is_published() -> None:

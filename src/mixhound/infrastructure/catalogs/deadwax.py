@@ -1,6 +1,8 @@
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Protocol
+from urllib.parse import urlsplit
 
 import structlog
 from deadwax import (
@@ -28,10 +30,13 @@ from deadwax import (
     TrackQuery,
     UnresolvedQuery,
 )
+from pydantic import TypeAdapter
 
 from mixhound.config import DeadwaxSettings
+from mixhound.services.cache import CacheSpace, fingerprint, refreshing, remember, typed_codec
 from mixhound.services.ports import (
     CATALOG_SOURCES,
+    Cache,
     CatalogAttribute,
     CatalogCredit,
     CatalogEntity,
@@ -55,6 +60,7 @@ from mixhound.services.ports import (
 )
 
 log = structlog.get_logger(__name__)
+DOSSIER = typed_codec(TypeAdapter(Dossier), keep=lambda value: not value.errors)
 
 # Sources of preview clips, in the order audio analysis tries them.
 PREVIEW_ORDER = ("itunes", "spotify", "bandcamp")
@@ -186,10 +192,28 @@ def lookup_config(settings: DeadwaxSettings, data_dir: Path) -> LookupConfig:
 
 
 @asynccontextmanager
-async def open_catalog(settings: DeadwaxSettings, data_dir: Path) -> AsyncIterator[DeadwaxCatalog]:
+async def open_catalog(
+    settings: DeadwaxSettings, data_dir: Path, cache: Cache | None = None
+) -> AsyncIterator[DeadwaxCatalog]:
     """Open the deadwax client shared by every lookup of the process."""
-    async with Deadwax(lookup_config(settings, data_dir)) as client:
-        yield DeadwaxCatalog(client)
+    uncached = settings.model_copy(update={"cache_enabled": False})
+    async with (
+        Deadwax(lookup_config(settings, data_dir)) as client,
+        Deadwax(lookup_config(uncached, data_dir)) as fresh,
+    ):
+        signature = fingerprint(
+            settings.sources,
+            bool(settings.lastfm_api_key),
+            bool(settings.discogs_token),
+            bool(settings.youtube_api_key),
+            bool(settings.spotify_client_id and settings.spotify_client_secret),
+        )
+        yield DeadwaxCatalog(
+            client,
+            fresh=fresh,
+            cache=cache if settings.cache_enabled else None,
+            signature=signature,
+        )
 
 
 def _query(artist: str, title: str, version: str | None, isrc: str | None) -> TrackQuery:
@@ -218,11 +242,29 @@ def _entity_query(entity: CatalogEntity) -> Query | None:
             return None
 
 
+class DossierLookup(Protocol):
+    """The catalog client's lookup operation."""
+
+    async def lookup(self, request: Request) -> Dossier:
+        """Return the requested dossier."""
+        ...
+
+
 class DeadwaxCatalog:
     """The track catalog backed by one long-lived deadwax client."""
 
-    def __init__(self, client: Deadwax) -> None:
+    def __init__(
+        self,
+        client: DossierLookup,
+        *,
+        fresh: DossierLookup | None = None,
+        cache: Cache | None = None,
+        signature: str = "",
+    ) -> None:
         self.client = client
+        self.fresh = fresh
+        self.cache = cache
+        self.signature = signature
 
     async def reference(
         self, artist: str, title: str, *, version: str | None = None, isrc: str | None = None
@@ -275,7 +317,7 @@ class DeadwaxCatalog:
 
     async def _lookup(self, request: Request) -> Dossier | None:
         try:
-            dossier = await self.client.lookup(request)
+            dossier = await self._request(request)
         except DeadwaxError as failure:
             raise CatalogUnavailableError(str(failure)) from failure
         for problem in dossier.errors:
@@ -293,6 +335,22 @@ class DeadwaxCatalog:
                 raise CatalogUnavailableError("MusicBrainz is unavailable")
             return None
         return dossier
+
+    async def _request(self, request: Request) -> Dossier:
+        client = self.fresh if refreshing() and self.fresh is not None else self.client
+        if self.cache is None:
+            return await client.lookup(request)
+        private = False
+        if isinstance(request.query, UnresolvedQuery):
+            url = urlsplit(request.query.url)
+            private = bool(url.query or url.username)
+        space = CacheSpace("deadwax-v0.2-dossier-v1", None, private=private)
+        key = fingerprint(
+            self.signature,
+            request.model_dump(mode="json", exclude={"facets"}),
+            sorted(request.facets) if request.facets is not None else None,
+        )
+        return await remember(self.cache, space, key, lambda: client.lookup(request), DOSSIER)
 
 
 def recording(dossier: Dossier) -> CatalogRecording | None:

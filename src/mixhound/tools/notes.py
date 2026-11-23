@@ -20,19 +20,24 @@ def record_candidate(ctx: RunContext[ToolDeps], candidate: ResearchCandidate) ->
     Args:
         candidate: The candidate with every field filled in.
     """
-    deps = ctx.deps
+    reply, _ = note_candidate(ctx.deps, candidate)
+    return reply
+
+
+def note_candidate(deps: ToolDeps, candidate: ResearchCandidate) -> tuple[str, bool]:
+    """Record either fresh or reused evidence using the same limits and filters."""
     run_input = deps.state.run.input
     track = candidate_track(candidate, {reference.id for reference in run_input.references})
     reason = exclusion_reason(track, run_input, deps.state.exclusions)
     if reason:
         deps.state.rejections.append(Rejection(track.artist, track.title, reason, "dropped"))
-        return f"Not noted: {reason}; the server never shows it. Look elsewhere."
+        return f"Not noted: {reason}; the server never shows it. Look elsewhere.", False
     key = candidate_key(candidate)
     if key in deps.notes:
         deps.notes[key] = candidate
-        return f"Updated #{list(deps.notes).index(key) + 1}."
+        return f"Updated #{list(deps.notes).index(key) + 1}.", True
     if not deps.take("record_candidate"):
-        return "Candidate limit reached; stop researching and answer."
+        return "Candidate limit reached; stop researching and answer.", False
     deps.notes[key] = candidate
     deps.report()
     reply = f"Noted #{len(deps.notes)} ({len(deps.notes)} noted)."
@@ -42,4 +47,4 @@ def record_candidate(ctx: RunContext[ToolDeps], candidate: ResearchCandidate) ->
         minimum += min(6, (minimum + 2) // 3)
     if may_finish(artists, deps.call.target, deps.searches, minimum):
         reply += FINISH_HINT
-    return reply
+    return reply, True

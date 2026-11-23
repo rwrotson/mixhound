@@ -185,9 +185,9 @@ class QueueSettings(BaseModel):
 
 
 class CacheSettings(BaseModel):
-    """The lookup cache of page checks and audio features."""
+    """The cache of reusable tool results and public facts."""
 
-    enabled: bool = Field(default=True, description="Cache page checks and audio features on disk")
+    enabled: bool = Field(default=True, description="Cache reusable tool results on disk")
 
 
 class Settings(BaseSettings):

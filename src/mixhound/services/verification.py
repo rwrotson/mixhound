@@ -2,14 +2,24 @@ import logging
 from collections.abc import Iterable
 from urllib.parse import urlsplit
 
+from pydantic import TypeAdapter, ValidationError
+
 from mixhound.models.domain import (
     DiscoveryListeningLink,
     DiscoveryResearchResult,
     DiscoverySource,
     DiscoveryTrack,
 )
-from mixhound.services.cache import DAY, CacheSpace, remember
+from mixhound.services.cache import (
+    DAY,
+    CacheSpace,
+    cached_value,
+    fingerprint,
+    remember,
+    typed_codec,
+)
 from mixhound.services.evidence.verdicts import MIN_VERIFIED_SCORE
+from mixhound.services.exclusions import metadata_key
 from mixhound.services.identity import identity_matches, recording_key
 from mixhound.services.links import choose_preferred
 from mixhound.services.listening import (
@@ -35,6 +45,9 @@ log = logging.getLogger(__name__)
 MAX_SOURCES_CHECKED = 6
 MAX_LINKS_CHECKED = 8
 PAGE_MATCHES = CacheSpace("page-match", 14 * DAY)
+PRIVATE_PAGE_MATCHES = CacheSpace("page-match-v2", 14 * DAY, private=True)
+VERIFIED_LINKS = CacheSpace("verified-listening-links-v1", None)
+_LINKS = typed_codec(TypeAdapter(list[DiscoveryListeningLink]), keep=bool)
 # Sources checked first: the most specific pages name the recording most reliably.
 _SOURCE_ORDER = {"track": 0, "album": 1, "review": 2, "other": 3, "artist": 4}
 
@@ -45,6 +58,32 @@ def likely_result(state: RunState, track: DiscoveryTrack) -> bool:
         track.id in state.confirmed
         and bool(track.similarities)
         and (track.similarity_score or 0) >= MIN_VERIFIED_SCORE
+    )
+
+
+def _link_key(track: DiscoveryTrack) -> str:
+    return fingerprint(metadata_key(track), track.artist_alt, track.title_alt, track.isrc)
+
+
+def _page_address(url: str, track: DiscoveryTrack) -> tuple[CacheSpace, str]:
+    parts = urlsplit(url)
+    space = PRIVATE_PAGE_MATCHES if parts.query or parts.username else PAGE_MATCHES
+    return space, fingerprint(
+        url, track.artist, track.title, track.version_qualifier, alternates(track)
+    )
+
+
+def _public_link(link: DiscoveryListeningLink) -> bool:
+    url = urlsplit(link.url)
+    query = url.query
+    return (
+        not url.username
+        and not url.fragment
+        and (
+            not query
+            or (url.hostname == "www.youtube.com" and query.startswith("v=") and "&" not in query)
+        )
+        and supported_link(link.url, link.service, link.target_type)
     )
 
 
@@ -218,21 +257,15 @@ class ResultVerifier:
 
     async def page_matches(self, url: str, track: DiscoveryTrack) -> bool | None:
         """Whether the page names this recording; None when it could not be fetched."""
+        match = await self._page_observation(url, track)
+        return match if isinstance(match, bool) else None
+
+    async def _page_observation(self, url: str, track: DiscoveryTrack) -> bool | str | None:
         pages = self.pages
         if pages is None:
             return None
-        key = "|".join(
-            (
-                url,
-                track.artist,
-                track.title,
-                track.version_qualifier or "",
-                track.artist_alt or "",
-                track.title_alt or "",
-            ),
-        )
 
-        async def compute() -> bool | None:
+        async def compute() -> bool | str | None:
             try:
                 return await pages.verify_recording(
                     url,
@@ -241,12 +274,76 @@ class ResultVerifier:
                     track.version_qualifier,
                     alternates=alternates(track),
                 )
-            except FetchError, OSError, ValueError:
+            except FetchError as error:
+                return "gone" if error.status in GONE_STATUSES else None
+            except OSError, ValueError:
                 return None
 
-        return await remember(self.cache, PAGE_MATCHES, key, compute)
+        space, key = _page_address(url, track)
+        return await remember(self.cache, space, key, compute)
 
     # Listening links ------------------------------------------------------------------
+
+    async def _link_disproved(self, url: str, track: DiscoveryTrack) -> bool:
+        cached = await cached_value(self.cache, *_page_address(url, track))
+        return cached == "gone" or cached is False
+
+    async def discard_disproved_links(
+        self, state: RunState, result: DiscoveryResearchResult
+    ) -> None:
+        """Stop a stale catalog listing from restoring a disproved listening link."""
+        if state.investigation_id is None:
+            return
+
+        async def discard(track: DiscoveryTrack) -> None:
+            for link in track.listening_links[:MAX_LINKS_CHECKED]:
+                state.check()
+                if await self._link_disproved(link.url, track):
+                    link.reachable = False
+
+        await bounded(result.results + result.unverified_leads, discard)
+
+    async def reuse_links(self, state: RunState, tracks: list[DiscoveryTrack]) -> None:
+        """Restore publicly verified links before asking the link-finding model."""
+        if state.investigation_id is None or state.run.input.refresh:
+            return
+
+        async def restore(track: DiscoveryTrack) -> None:
+            async def absent() -> list[DiscoveryListeningLink]:
+                return []
+
+            links = await remember(self.cache, VERIFIED_LINKS, _link_key(track), absent, _LINKS)
+            offered = {link.url: link for link in track.listening_links}
+            for link in links:
+                if await self._link_disproved(link.url, track):
+                    continue
+                if link.url not in offered:
+                    track.listening_links.append(link.model_copy(deep=True))
+                else:
+                    offered[link.url].reachable = True
+                state.trust(track, link.url)
+
+        await bounded(tracks, restore)
+
+    async def _store_links(self, track: DiscoveryTrack) -> None:
+        changes = {
+            link.url: link
+            for link in track.listening_links
+            if link.reachable is not None and _public_link(link)
+        }
+        if not changes:
+            return
+        key = _link_key(track)
+        found, raw = await self.cache.get(VERIFIED_LINKS.name, key)
+        try:
+            old = _LINKS.decode(raw) if found else []
+        except ValidationError:
+            old = []
+        current = [link for url, link in changes.items() if link.reachable is True]
+        current += [link for link in old if link.url not in changes]
+        await self.cache.set(
+            VERIFIED_LINKS.name, key, _LINKS.encode(current[:MAX_LINKS_CHECKED]), None
+        )
 
     async def confirm_links(self, state: RunState, result: DiscoveryResearchResult) -> None:
         """Check each result's listening links, then pick its preferred link.
@@ -258,42 +355,32 @@ class ResultVerifier:
             known = state.trusted_urls.get(track.id, set())
             for link in track.listening_links[:MAX_LINKS_CHECKED]:
                 state.check()
-                if link.url in known:
+                if link.url in known and not state.run.input.refresh:
                     link.reachable = True if link.reachable is None else link.reachable
                 else:
-                    await self._check_link(link, track)
+                    await self._check_link(link, track, refresh=state.run.input.refresh)
                     if link.reachable is True and link.target_type == "track":
                         state.trust(track, link.url)
             choose_preferred(track)
+            if state.investigation_id is not None:
+                await self._store_links(track)
 
         await bounded(result.results + result.unverified_leads, confirm)
 
-    async def _check_link(self, link: DiscoveryListeningLink, track: DiscoveryTrack) -> None:
+    async def _check_link(
+        self, link: DiscoveryListeningLink, track: DiscoveryTrack, *, refresh: bool
+    ) -> None:
         """Mark a vanished page unreachable, a matching one reachable, and others unknown."""
         if link.target_type == "album":
             # An album page lists the track among others; only its existence is checked.
             gone = self.pages is not None and await self.pages.gone(link.url)
             link.reachable = False if gone else link.reachable
             return
-        if self.pages is None:
-            link.reachable = None
-            return
-        try:
-            matches = await self.pages.verify_recording(
-                link.url,
-                track.artist,
-                track.title,
-                track.version_qualifier,
-                alternates=alternates(track),
-            )
-        except FetchError as error:
-            matches = False
-            if error.status in GONE_STATUSES:
-                link.reachable = False
-                return
-        except OSError, ValueError:
-            matches = False
-        link.reachable = True if matches else None
+        match = await self._page_observation(link.url, track)
+        if match == "gone" or (match is False and refresh):
+            link.reachable = False
+        else:
+            link.reachable = True if match is True else None
 
     async def verify_proposed(
         self,
