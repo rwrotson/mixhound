@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from uuid import UUID
 
 from mixhound.memory.context import RunHistory
-from mixhound.models.domain import DiscoveryRun, DiscoverySession, DiscoveryTrack, SonicProfile
+from mixhound.models.domain import DiscoveryRun, DiscoveryTrack, SonicProfile
 from mixhound.services.budgets import DEPTH_BUDGETS, DepthBudget
 from mixhound.services.exclusions import Exclusions, metadata_key
 from mixhound.services.identity import canonical_name, normalize
@@ -120,27 +120,9 @@ def _references(run: DiscoveryRun, preparation: Preparation | None) -> list[dict
     return references
 
 
-def profile_context(run: DiscoveryRun, preparation: Preparation | None = None) -> str:
-    """The prompt of the profile-only pass that precedes parallel strategy runs."""
-    payload = {
-        "instructions": _clip(run.input.instructions, 2000),
-        "references": _references(run, preparation),
-        "feedback": _bounded_feedback(run.input.feedback),
-    }
-    return (
-        f"Write the sonic profile of these references. Reference priority runs from "
-        f"{PRIORITY_SCALE}.\n" + json.dumps(payload, ensure_ascii=False)
-    )
-
-
-def previous_profile(session: DiscoverySession, history: RunHistory) -> SonicProfile | None:
-    """The sonic profile of this session's latest earlier run, if any."""
-    return _previous_profile(history.runs, session.id)
-
-
 @dataclass(frozen=True)
 class StrategyShare:
-    """One parallel strategy's part of a run: its search path, profile, pool and budget."""
+    """A delegated strategy's search path, profile, pool and budget."""
 
     name: str
     description: str
@@ -159,7 +141,7 @@ def build_context(
 ) -> tuple[str, Exclusions]:
     """Return a compact prompt and validator context derived from persisted history.
 
-    A parallel strategy run passes its `share`; without it the prompt is the single-pass one.
+    Pass a strategy share to build the delegated researcher's prompt.
     """
     tracks = history.tracks
     exclusions = exclusions_from_history(history)

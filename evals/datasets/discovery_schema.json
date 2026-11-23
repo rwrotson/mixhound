@@ -575,22 +575,13 @@
       "type": "object"
     },
     "DiscoverySettings": {
-      "description": "Research settings of a session or a run: mode, model, depth, limits and filters.",
+      "description": "Research settings of a session or a run: model, depth, limits and filters.",
       "properties": {
         "version": {
           "const": 1,
           "default": 1,
           "title": "Version",
           "type": "integer"
-        },
-        "mode": {
-          "default": "pipeline",
-          "enum": [
-            "pipeline",
-            "agentic"
-          ],
-          "title": "Mode",
-          "type": "string"
         },
         "model": {
           "anyOf": [
@@ -735,11 +726,6 @@
         "exclude_previously_proposed_artists": {
           "default": false,
           "title": "Exclude Previously Proposed Artists",
-          "type": "boolean"
-        },
-        "parallel_strategies": {
-          "default": false,
-          "title": "Parallel Strategies",
           "type": "boolean"
         }
       },

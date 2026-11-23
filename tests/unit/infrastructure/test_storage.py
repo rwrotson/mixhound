@@ -1,3 +1,4 @@
+import json
 import os
 from collections.abc import Callable
 from pathlib import Path
@@ -20,6 +21,8 @@ from mixhound.models.domain import (
     DiscoveryRunInput,
     DiscoverySession,
     DiscoverySettings,
+    DiscoveryTrack,
+    RunMetrics,
 )
 
 type Factory[T] = Callable[[Path], T]
@@ -129,3 +132,40 @@ async def test_diagnostics_are_written_and_old_ones_pruned(tmp_path: Path) -> No
     memory = MemoryDiagnostics()
     await memory.write(new, {"a": 1})
     assert memory.payloads == {new: {"a": 1}}
+
+
+async def test_legacy_settings_load_from_index_session_and_run_files(tmp_path: Path) -> None:
+    store = FileStore(tmp_path)
+    sessions, runs = FileSessions(store), FileRuns(store)
+    settings = {"mode": "pipeline", "parallel_strategies": True, "minutes": 7}
+    session = DiscoverySession(name="Legacy")
+    run = DiscoveryRun(
+        session_id=session.id,
+        input=DiscoveryRunInput(instructions="More"),
+        metrics=RunMetrics(stages={"profile": 1.0}, verified=1),
+        results=[DiscoveryTrack(artist="Low", title="Words")],
+    )
+    index = {"session_ids": [str(session.id)], "settings": settings}
+    store.write(tmp_path / "index.json", json.dumps(index))
+    session_data = session.model_dump(mode="json") | {
+        "settings": settings,
+        "run_ids": [str(run.id)],
+    }
+    store.write(tmp_path / "sessions" / f"{session.id}.json", json.dumps(session_data))
+    run_data = run.model_dump(mode="json")
+    run_data["input"]["settings"] = settings
+    run_path = tmp_path / "runs" / f"{run.id}.json"
+    store.write(run_path, json.dumps(run_data))
+
+    assert await sessions.default_settings() == DiscoverySettings(minutes=7)
+    [loaded_session] = await sessions.list()
+    assert loaded_session.settings.minutes == 7
+    assert loaded_session.run_ids == [run.id]
+    [loaded_run] = await runs.unfinished()
+    assert loaded_run.input.settings.minutes == 7
+    assert loaded_run.results == run.results
+    assert loaded_run.metrics == run.metrics
+
+    loaded_run.status = "failed"
+    await runs.save(loaded_run)
+    assert await runs.get(run.id) == loaded_run

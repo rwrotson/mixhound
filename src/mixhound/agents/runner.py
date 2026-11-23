@@ -11,10 +11,8 @@ from pydantic_ai.usage import RunUsage
 from mixhound.agents.failures import failure_code
 from mixhound.agents.link_finder import build_link_finder
 from mixhound.agents.orchestrator import build_orchestrator
-from mixhound.agents.profiler import build_profiler
 from mixhound.agents.researcher import build_researcher
 from mixhound.agents.telemetry import call_usage
-from mixhound.models.domain import SonicProfile
 from mixhound.models.research import LinkSearchOutput, ResearchOutput, ResearchSummary
 from mixhound.services.agentic import AgenticWorkspace
 from mixhound.services.evidence import noted_output
@@ -61,7 +59,6 @@ class PydanticResearchAgents:
         self.models = models
         self.toolbox = toolbox
         self.researcher = build_researcher()
-        self.profiler = build_profiler()
         self.link_finder = build_link_finder()
         self.orchestrator = build_orchestrator()
 
@@ -74,14 +71,10 @@ class PydanticResearchAgents:
     async def orchestrate(
         self, state: RunState, call: AgentCall, prompt: str, workspace: AgenticWorkspace
     ) -> ResearchOutput:
-        """Research in agentic mode; the orchestrator cannot work without web search either."""
+        """Run the orchestrator when web search is available."""
         if self.toolbox.search is None:
             raise ResearchError("search_unavailable", "No web search is configured")
         return await self._research(self.orchestrator, state, call, prompt, workspace)
-
-    async def profile(self, state: RunState, call: AgentCall, prompt: str) -> SonicProfile:
-        """Write the references' sonic profile."""
-        return await self._run(self.profiler, ToolDeps(state, call, self.toolbox), prompt)
 
     async def find_links(self, state: RunState, call: AgentCall, prompt: str) -> LinkSearchOutput:
         """Find track pages of known recordings."""

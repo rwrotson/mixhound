@@ -236,11 +236,11 @@ async def test_model_errors_become_research_errors() -> None:
     state = run_state().state
 
     with pytest.raises(ResearchError) as caught:
-        await runner.profile(state, call(label="profile", notes=False), "Profile.")
+        await runner.find_links(state, call(label="listening", notes=False), "Find pages.")
 
     assert caught.value.code == "limit_reached"
     assert caught.value.notes == []
-    assert state.answers["profile"] == ""
+    assert state.answers["listening"] == ""
     assert state.metrics.llm_calls == 1
 
 
@@ -271,23 +271,13 @@ async def test_helpers_answer_in_their_own_schema() -> None:
     assert state.answers["listening"] == '{"links":[]}'
 
 
-async def test_profiler_runs_with_its_tools() -> None:
-    runner, _ = agents(TestModel())
-    state = run_state().state
-
-    profile = await runner.profile(state, call(label="profile", notes=False), "Profile.")
-
-    assert isinstance(profile, SonicProfile)
-    assert state.usage["profile"].web_searches >= 1
-
-
 async def test_text_answer_is_kept_when_the_output_is_invalid() -> None:
     script, _ = respond(*([lambda _: ModelResponse(parts=[TextPart("no tool")])] * 5))
     runner, _ = agents(FunctionModel(script))
     state = run_state().state
 
     with pytest.raises(ResearchError) as caught:
-        await runner.profile(state, call(label="profile", notes=False), "Profile.")
+        await runner.find_links(state, call(label="listening", notes=False), "Find pages.")
 
     assert caught.value.code == "invalid_result"
-    assert state.answers["profile"] == "no tool"
+    assert state.answers["listening"] == "no tool"

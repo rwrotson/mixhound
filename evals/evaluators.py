@@ -307,15 +307,12 @@ def _checked(calls: list[ToolCall]) -> set[tuple[str, str]]:
 
 @dataclass
 class CatalogCheckedBeforeAnswer(Evaluator[DiscoveryCase, RunOutcome, CaseMetadata]):
-    """In agentic mode, the orchestrator checked its candidates against catalogs before answering.
-
-    Pipeline mode verifies every candidate on the server, so it is not scored.
-    """
+    """Check whether the orchestrator verified candidates against catalogs before answering."""
 
     def evaluate(self, ctx: Context) -> EvaluatorOutput:
         """Assert a catalog check happened and score the share of answered candidates checked."""
         calls = _span_calls(ctx)
-        if calls is None or ctx.output.run.input.settings.mode != "agentic":
+        if calls is None:
             return {}
         checked = _checked(calls)
         result: dict[str, EvaluationReason | float | bool] = {

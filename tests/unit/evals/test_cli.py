@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 
 import pytest
@@ -26,8 +27,12 @@ async def report(verified: int, tmp_path: Path, name: str) -> Path:
 async def test_saved_reports_load_and_compare(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    before = await report(1, tmp_path, "before")
-    after = await report(2, tmp_path, "after")
+    before = await report(1, tmp_path, "pipeline")
+    after = await report(2, tmp_path, "agentic")
+    legacy = json.loads(before.read_text())
+    settings = legacy["cases"][0]["output"]["run"]["input"]["settings"]
+    settings.update(mode="pipeline", parallel_strategies=True)
+    before.write_text(json.dumps(legacy))
 
     loaded = load(after)
     command_compare(build_parser().parse_args(["compare", str(before), str(after)]))
@@ -39,18 +44,15 @@ async def test_saved_reports_load_and_compare(
 
 
 def test_run_arguments_become_setting_overrides() -> None:
-    args = build_parser().parse_args(
-        ["run", "--depth", "quick", "--effort", "low", "--count", "5", "--parallel"]
-    )
-    assert args.mode == "both"
+    args = build_parser().parse_args(["run", "--depth", "quick", "--effort", "low", "--count", "5"])
     assert {name: value for name, value in overrides(args).items() if value is not None} == {
         "depth": "quick",
         "reasoning_effort": "low",
         "desired_count": 5,
-        "parallel_strategies": True,
     }
 
 
-def test_run_rejects_unknown_choices() -> None:
+@pytest.mark.parametrize("flags", [["--mode", "agentic"], ["--parallel"]])
+def test_run_rejects_removed_flags(flags: list[str]) -> None:
     with pytest.raises(SystemExit):
-        build_parser().parse_args(["run", "--mode", "fast"])
+        build_parser().parse_args(["run", *flags])

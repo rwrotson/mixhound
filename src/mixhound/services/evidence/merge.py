@@ -70,9 +70,8 @@ def _absorb(kept: ResearchCandidate, other: ResearchCandidate) -> ResearchCandid
 
 def merge_outputs(
     outputs: dict[str, ResearchOutput],
-    profile: SonicProfile | None = None,
 ) -> tuple[ResearchOutput, int]:
-    """Combine parallel strategy answers; return the merged answer and the overlap.
+    """Combine the orchestrator and delegated answers; return the merged answer and the overlap.
 
     Candidates are interleaved best-first across strategies; one recording found by several
     strategies becomes one candidate. The overlap counts recordings found by two or more.
@@ -92,14 +91,13 @@ def merge_outputs(
                 if key in merged
                 else candidate.model_copy(deep=True)
             )
-    if profile is None:
-        profile = next(
-            (
-                output.sonic_profile
-                for output in outputs.values()
-                if output.sonic_profile.summary or output.sonic_profile.shared_traits
-            ),
-            SonicProfile(),
-        )
+    profile = next(
+        (
+            output.sonic_profile
+            for output in outputs.values()
+            if output.sonic_profile.summary or output.sonic_profile.shared_traits
+        ),
+        SonicProfile(),
+    )
     overlap = sum(len(names) > 1 for names in finders.values())
     return ResearchOutput(sonic_profile=profile, candidates=list(merged.values())), overlap

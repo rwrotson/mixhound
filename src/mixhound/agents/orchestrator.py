@@ -12,7 +12,7 @@ from mixhound.tools.web import fetch_page, search_web
 
 
 def build_orchestrator() -> Agent[ToolDeps, ResearchSummary]:
-    """The agentic-mode agent; model, instructions and limits come with each run."""
+    """The discovery orchestrator; model, instructions and limits come with each run."""
     return Agent(
         output_type=ResearchSummary,
         deps_type=ToolDeps,

@@ -44,10 +44,8 @@ MODEL_PATTERN = r"^[A-Za-z0-9._:/@\[\]-]{1,120}$"
 
 
 class DiscoverySettings(Record):
-    """Research settings of a session or a run: mode, model, depth, limits and filters."""
+    """Research settings of a session or a run: model, depth, limits and filters."""
 
-    # "pipeline" runs the V1 server-driven stages; "agentic" lets an orchestrator agent choose them.
-    mode: Literal["pipeline", "agentic"] = "pipeline"
     # A pydantic-ai model string such as "claude-code:sonnet"; None uses the configured default.
     model: str | None = Field(default=None, pattern=MODEL_PATTERN)
     desired_count: int = Field(default=10, ge=1, le=30)
@@ -70,8 +68,6 @@ class DiscoverySettings(Record):
     excluded_artists: list[str] = Field(default_factory=list)
     exclude_reference_artists: bool = False
     exclude_previously_proposed_artists: bool = False
-    # Experimental: research three discovery strategies in parallel after one profile pass.
-    parallel_strategies: bool = False
 
     @field_validator("model", "helper_model", mode="before")
     @classmethod
@@ -192,7 +188,7 @@ class DiscoveryResearchResult(Record):
 
 
 class StrategyMetrics(BaseModel):
-    """One parallel strategy's wall time, yield, and spend."""
+    """One delegated strategy's wall time, yield, and spend."""
 
     seconds: float = 0.0
     candidates: int = 0
@@ -212,7 +208,7 @@ class RunMetrics(Record):
     cached_input_tokens: int = 0
     output_tokens: int = 0
     web_searches: int = 0
-    # Searches made by the research itself (single pass or strategies), not by helpers.
+    # Searches made by the orchestrator and delegated researchers, not by helpers.
     research_searches: int = 0
     turns: int = 0
     llm_calls: int = 0
@@ -233,7 +229,7 @@ class RunMetrics(Record):
     # Executed tool calls and the characters their results added to the history, by tool.
     tool_calls: dict[str, int] = Field(default_factory=dict)
     tool_chars: dict[str, int] = Field(default_factory=dict)
-    # Parallel strategies only: per-strategy figures and candidates found by two or more.
+    # Delegation metrics and candidates found by two or more researchers.
     strategies: dict[str, StrategyMetrics] = Field(default_factory=dict)
     overlap: int = 0
 

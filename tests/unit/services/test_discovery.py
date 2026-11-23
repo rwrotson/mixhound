@@ -11,18 +11,17 @@ from mixhound.memory.context import RunHistory
 from mixhound.models.domain import (
     DiscoveryRun,
     DiscoveryRunInput,
-    DiscoverySession,
     DiscoverySettings,
     SonicProfile,
 )
 from mixhound.models.research import FoundLink, LinkSearchOutput, ResearchOutput, ResearchSource
 from mixhound.services.agentic import ORCHESTRATION_NOTE, AgenticWorkspace, DelegateLimits
 from mixhound.services.audio import AudioMatcher
+from mixhound.services.discovery import DiscoveryExecutor, _record_failure
 from mixhound.services.evidence import ResearchEvidenceError
 from mixhound.services.pages import PageInspector
-from mixhound.services.pipeline import ResearchPipeline, _record_failure
 from mixhound.services.ports import CatalogPage, CatalogRecording
-from mixhound.services.research import AgentCall, ResearchError, ResearchSteps
+from mixhound.services.research import ResearchError, ResearchSteps
 from mixhound.services.run_state import STAGE_ORDER, RunState
 from mixhound.services.seed import Seeder
 from mixhound.services.verification import ResultVerifier
@@ -60,15 +59,15 @@ def words(**changes: object) -> ResearchOutput:
     return ResearchOutput(sonic_profile=SonicProfile(summary="Hushed"), candidates=[found])
 
 
-def pipeline(
+def discovery(
     outcomes: dict[str, Outcome],
     orchestration: Callable[[AgenticWorkspace], Awaitable[None]] | None = None,
-) -> tuple[ResearchPipeline, FakeAgents]:
+) -> tuple[DiscoveryExecutor, FakeAgents]:
     agents = FakeAgents(outcomes, orchestration)
     catalog = FakeCatalog({("Low", "Words"): WORDS})
     verifier = ResultVerifier(catalog, PageInspector(FakeFetch(dict(PAGES))), MemoryCache())
     return (
-        ResearchPipeline(
+        DiscoveryExecutor(
             Seeder(catalog, None),
             verifier,
             AudioMatcher(None),
@@ -78,21 +77,20 @@ def pipeline(
     )
 
 
-def run_state(*, cancelled: bool = False, **settings: object) -> tuple[RunState, DiscoverySession]:
-    session = DiscoverySession(name="Session")
+def run_state(*, cancelled: bool = False, **settings: object) -> RunState:
     run = DiscoveryRun(
-        session_id=session.id,
+        session_id=uuid4(),
         input=DiscoveryRunInput(settings=DiscoverySettings.model_validate(settings)),
     )
-    return RunState(run, cancelled=lambda: cancelled), session
+    return RunState(run, cancelled=lambda: cancelled)
 
 
 HISTORY = RunHistory(runs=[], tracks=[])
 
 
 async def test_confirmed_result_with_sonic_evidence_is_published() -> None:
-    state, session = run_state(model="test")
-    flow, agents = pipeline(
+    state = run_state(model="test")
+    flow, agents = discovery(
         {
             "research": words(),
             "listening": LinkSearchOutput(
@@ -101,7 +99,7 @@ async def test_confirmed_result_with_sonic_evidence_is_published() -> None:
         }
     )
 
-    diagnostic = await flow.execute(state, session, HISTORY)
+    diagnostic = await flow.execute(state, HISTORY)
 
     run = state.run
     assert run.status == "completed"
@@ -117,9 +115,8 @@ async def test_confirmed_result_with_sonic_evidence_is_published() -> None:
     assert state.metrics.sonic_evidence == 1
     assert state.metrics.verified == 1
     assert state.metrics.llm_calls == 2
-    assert set(state.metrics.stages) == set(STAGE_ORDER) - {"profile"}
+    assert set(state.metrics.stages) == set(STAGE_ORDER)
     assert diagnostic["stage"] == "completed"
-    assert diagnostic["mode"] == "pipeline"
     assert diagnostic["model"] == "test"
     assert diagnostic["answer"] == words().model_dump_json()
     assert "Words" in str(diagnostic["followup_answer"])
@@ -127,15 +124,16 @@ async def test_confirmed_result_with_sonic_evidence_is_published() -> None:
     assert "strategy_answers" not in diagnostic
     assert "notes" not in diagnostic
     assert [call.label for call, _ in agents.calls] == ["research", "listening"]
+    assert ORCHESTRATION_NOTE in agents.calls[0][1]
 
 
 async def test_low_score_becomes_a_lead() -> None:
-    state, session = run_state()
-    flow, _ = pipeline(
+    state = run_state()
+    flow, _ = discovery(
         {"research": words(similarity_score=20), "listening": LinkSearchOutput(links=[])}
     )
 
-    diagnostic = await flow.execute(state, session, HISTORY)
+    diagnostic = await flow.execute(state, HISTORY)
 
     assert state.run.status == "completed"
     assert state.run.results == []
@@ -143,28 +141,6 @@ async def test_low_score_becomes_a_lead() -> None:
     assert state.metrics.leads == 1
     # A lead below the publication threshold is not worth a link search.
     assert diagnostic["followup_answer"] == ""
-
-
-async def test_parallel_strategies_report_each_answer() -> None:
-    state, session = run_state(parallel_strategies=True)
-    flow, _ = pipeline(
-        {
-            "profile": SonicProfile(summary="Hushed"),
-            "collaborators": words(),
-            "label_scene": words(),
-            "traits": ResearchError("timeout"),
-            "listening": LinkSearchOutput(links=[]),
-        }
-    )
-
-    diagnostic = await flow.execute(state, session, HISTORY)
-
-    assert state.run.status == "completed"
-    assert [track.title for track in state.run.results] == ["Words"]
-    assert state.metrics.overlap == 1
-    answers = diagnostic["strategy_answers"]
-    assert isinstance(answers, dict)
-    assert set(answers) == {"collaborators", "label_scene"}
 
 
 @pytest.mark.parametrize(
@@ -178,10 +154,10 @@ async def test_parallel_strategies_report_each_answer() -> None:
 async def test_failure_is_recorded_with_its_code(
     error: BaseException, code: str, detail: str
 ) -> None:
-    state, session = run_state()
-    flow, _ = pipeline({"research": error})
+    state = run_state()
+    flow, _ = discovery({"research": error})
 
-    diagnostic = await flow.execute(state, session, HISTORY)
+    diagnostic = await flow.execute(state, HISTORY)
 
     assert state.run.status == "failed"
     assert state.run.failure_code == code
@@ -192,38 +168,28 @@ async def test_failure_is_recorded_with_its_code(
 
 
 async def test_failure_without_detail_reports_its_code() -> None:
-    state, session = run_state()
-    flow, _ = pipeline({"research": ResearchError("limit_reached")})
+    state = run_state()
+    flow, _ = discovery({"research": ResearchError("limit_reached")})
 
-    await flow.execute(state, session, HISTORY)
+    await flow.execute(state, HISTORY)
 
     assert state.run.failure_message == "limit_reached"
-
-
-class CancellingAgents(FakeAgents):
-    """Cancels the run while the research is running, which then fails."""
-
-    def __init__(self, cancel: list[bool], error: BaseException) -> None:
-        super().__init__({"research": error})
-        self.cancel = cancel
-
-    async def research(self, state: RunState, call: AgentCall, prompt: str) -> ResearchOutput:
-        self.cancel.append(True)
-        return await super().research(state, call, prompt)
 
 
 @pytest.mark.parametrize("error", [ResearchError("timeout"), asyncio.CancelledError()])
 async def test_run_cancelled_during_research_is_marked_cancelled(error: BaseException) -> None:
     cancel: list[bool] = []
-    session = DiscoverySession(name="Session")
     state = RunState(
-        DiscoveryRun(session_id=session.id, input=DiscoveryRunInput()),
+        DiscoveryRun(session_id=uuid4(), input=DiscoveryRunInput()),
         cancelled=lambda: bool(cancel),
     )
-    flow, _ = pipeline({})
-    flow.steps.agents = CancellingAgents(cancel, error)
 
-    diagnostic = await flow.execute(state, session, HISTORY)
+    async def cancel_during_orchestration(workspace: AgenticWorkspace) -> None:
+        cancel.append(True)
+
+    flow, _ = discovery({"research": error}, cancel_during_orchestration)
+
+    diagnostic = await flow.execute(state, HISTORY)
 
     assert state.run.status == "cancelled"
     assert state.run.failure_code is None
@@ -231,25 +197,25 @@ async def test_run_cancelled_during_research_is_marked_cancelled(error: BaseExce
 
 
 async def test_run_cancelled_before_research_stops_at_the_first_stage() -> None:
-    state, session = run_state(cancelled=True)
-    flow, agents = pipeline({})
+    state = run_state(cancelled=True)
+    flow, agents = discovery({})
 
-    await flow.execute(state, session, HISTORY)
+    await flow.execute(state, HISTORY)
 
     assert state.run.status == "cancelled"
     assert agents.calls == []
 
 
 async def test_history_excludes_earlier_recordings() -> None:
-    state, session = run_state()
+    state = run_state()
     earlier = DiscoveryRun(session_id=uuid4(), input=DiscoveryRunInput())
     earlier_output = words()
-    flow, _ = pipeline({"research": earlier_output, "listening": LinkSearchOutput(links=[])})
-    first_state, _ = run_state()
-    await flow.execute(first_state, session, HISTORY)
+    flow, _ = discovery({"research": earlier_output, "listening": LinkSearchOutput(links=[])})
+    first_state = run_state()
+    await flow.execute(first_state, HISTORY)
     earlier.results = first_state.run.results
 
-    await flow.execute(state, session, RunHistory(runs=[earlier], tracks=earlier.results))
+    await flow.execute(state, RunHistory(runs=[earlier], tracks=earlier.results))
 
     assert state.run.results == []
     assert any("Words" in item.title for item in state.rejections)
@@ -257,7 +223,7 @@ async def test_history_excludes_earlier_recordings() -> None:
 
 
 async def test_agentic_run_merges_delegated_answers_and_verifies_once() -> None:
-    state, session = run_state(mode="agentic", model="test")
+    state = run_state(model="test")
     other = words().model_copy(update={"candidates": [candidate(artist="Duster", title="Echo")]})
 
     async def orchestrate(workspace: AgenticWorkspace) -> None:
@@ -265,12 +231,12 @@ async def test_agentic_run_merges_delegated_answers_and_verifies_once() -> None:
         assert report.confirmed
         await workspace.delegate("traits", SonicProfile(), "", DelegateLimits(60, 1.0))
 
-    flow, agents = pipeline(
+    flow, agents = discovery(
         {"research": words(), "traits": other, "listening": LinkSearchOutput(links=[])},
         orchestrate,
     )
 
-    diagnostic = await flow.execute(state, session, HISTORY)
+    diagnostic = await flow.execute(state, HISTORY)
 
     run = state.run
     assert run.status == "completed"
@@ -285,11 +251,10 @@ async def test_agentic_run_merges_delegated_answers_and_verifies_once() -> None:
     assert "## Strategy runs" not in orchestrator.instructions
     assert ORCHESTRATION_NOTE in prompt
     assert '"candidate_pool": []' in prompt
-    assert set(state.metrics.stages) == set(STAGE_ORDER) - {"profile"}
+    assert set(state.metrics.stages) == set(STAGE_ORDER)
     catalog = flow.verifier.catalog
     assert isinstance(catalog, FakeCatalog)
     assert sum(call[2] == "Words" for call in catalog.calls) == 1
-    assert diagnostic["mode"] == "agentic"
     assert diagnostic["answer"] == words().model_dump_json()
     answers = diagnostic["strategy_answers"]
     assert isinstance(answers, dict)
@@ -297,12 +262,12 @@ async def test_agentic_run_merges_delegated_answers_and_verifies_once() -> None:
 
 
 async def test_cut_off_orchestrator_keeps_its_delegated_answers() -> None:
-    state, session = run_state(mode="agentic")
+    state = run_state()
 
     async def orchestrate(workspace: AgenticWorkspace) -> None:
         await workspace.delegate("collaborators", SonicProfile(), "", DelegateLimits(60, 1.0))
 
-    flow, _ = pipeline(
+    flow, _ = discovery(
         {
             "research": ResearchError("timeout"),
             "collaborators": words(),
@@ -311,7 +276,7 @@ async def test_cut_off_orchestrator_keeps_its_delegated_answers() -> None:
         orchestrate,
     )
 
-    await flow.execute(state, session, HISTORY)
+    await flow.execute(state, HISTORY)
 
     assert state.run.status == "completed"
     assert state.run.partial
@@ -319,12 +284,12 @@ async def test_cut_off_orchestrator_keeps_its_delegated_answers() -> None:
 
 
 async def test_orchestrator_failing_on_its_answer_keeps_its_delegated_answers() -> None:
-    state, session = run_state(mode="agentic")
+    state = run_state()
 
     async def orchestrate(workspace: AgenticWorkspace) -> None:
         await workspace.delegate("collaborators", SonicProfile(), "", DelegateLimits(60, 1.0))
 
-    flow, _ = pipeline(
+    flow, _ = discovery(
         {
             "research": ResearchError("output_limit"),
             "collaborators": words(),
@@ -333,7 +298,7 @@ async def test_orchestrator_failing_on_its_answer_keeps_its_delegated_answers() 
         orchestrate,
     )
 
-    await flow.execute(state, session, HISTORY)
+    await flow.execute(state, HISTORY)
 
     assert state.run.status == "completed"
     assert state.run.partial
@@ -341,11 +306,11 @@ async def test_orchestrator_failing_on_its_answer_keeps_its_delegated_answers() 
 
 
 async def test_failed_run_keeps_the_notes_in_its_diagnostic() -> None:
-    state, session = run_state()
+    state = run_state()
     state.notes["research"] = ['{"artist": "A", "title": "B"}']
-    flow, _ = pipeline({"research": ResearchError("auth_unavailable")})
+    flow, _ = discovery({"research": ResearchError("auth_unavailable")})
 
-    diagnostic = await flow.execute(state, session, HISTORY)
+    diagnostic = await flow.execute(state, HISTORY)
 
     assert state.run.status == "failed"
     assert diagnostic["notes"] == {"research": ['{"artist": "A", "title": "B"}']}
@@ -353,25 +318,25 @@ async def test_failed_run_keeps_the_notes_in_its_diagnostic() -> None:
 
 @pytest.mark.parametrize("code", ["timeout", "model_unavailable"])
 async def test_orchestrator_failure_without_kept_answers_fails_the_run(code: str) -> None:
-    state, session = run_state(mode="agentic")
-    flow, _ = pipeline({"research": ResearchError(code)})
+    state = run_state()
+    flow, _ = discovery({"research": ResearchError(code)})
 
-    await flow.execute(state, session, HISTORY)
+    await flow.execute(state, HISTORY)
 
     assert state.run.status == "failed"
     assert state.run.failure_code == code
 
 
 async def test_research_cut_off_before_any_note_falls_back_to_what_it_looked_up() -> None:
-    state, session = run_state()
-    flow, _ = pipeline(
+    state = run_state()
+    flow, _ = discovery(
         {
             "research": ResearchError("request_timeout", described=[("Low", "Words", None)]),
             "listening": LinkSearchOutput(links=[]),
         }
     )
 
-    diagnostic = await flow.execute(state, session, HISTORY)
+    diagnostic = await flow.execute(state, HISTORY)
 
     run = state.run
     assert run.status == "completed"
@@ -387,15 +352,15 @@ async def test_research_cut_off_before_any_note_falls_back_to_what_it_looked_up(
 
 
 async def test_research_cut_off_with_notes_names_why_it_stopped() -> None:
-    state, session = run_state()
-    flow, _ = pipeline(
+    state = run_state()
+    flow, _ = discovery(
         {
             "research": ResearchError("budget_exceeded", notes=words().candidates),
             "listening": LinkSearchOutput(links=[]),
         }
     )
 
-    await flow.execute(state, session, HISTORY)
+    await flow.execute(state, HISTORY)
 
     run = state.run
     assert (run.status, run.partial, run.failure_code) == ("completed", True, "budget_exceeded")
@@ -404,10 +369,10 @@ async def test_research_cut_off_with_notes_names_why_it_stopped() -> None:
 
 
 async def test_cancelled_research_offers_no_fallback() -> None:
-    state, session = run_state(cancelled=True)
-    flow, _ = pipeline({"research": ResearchError("timeout", described=[("Low", "Words", None)])})
+    state = run_state(cancelled=True)
+    flow, _ = discovery({"research": ResearchError("timeout", described=[("Low", "Words", None)])})
 
-    await flow.execute(state, session, HISTORY)
+    await flow.execute(state, HISTORY)
 
     assert state.run.status == "cancelled"
     assert not state.run.partial
@@ -417,15 +382,15 @@ async def test_cancelled_research_offers_no_fallback() -> None:
 async def test_failure_after_research_keeps_its_results_as_unverified_leads(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    state, session = run_state()
-    flow, _ = pipeline({"research": words()})
+    state = run_state()
+    flow, _ = discovery({"research": words()})
 
     async def broken(*_: object) -> None:
         raise RuntimeError("catalog exploded")
 
     monkeypatch.setattr(flow.verifier, "confirm_catalog", broken)
 
-    await flow.execute(state, session, HISTORY)
+    await flow.execute(state, HISTORY)
 
     run = state.run
     assert (run.status, run.failure_code, run.partial) == ("failed", "process_failure", True)
@@ -436,7 +401,7 @@ async def test_failure_after_research_keeps_its_results_as_unverified_leads(
 
 
 def test_failure_before_research_offers_the_catalog_pool() -> None:
-    state, _ = run_state()
+    state = run_state()
     state.pool = [{"artist": "Low", "title": "Words", "via": "lastfm similar track"}]
     _record_failure(state, RuntimeError("boom"))
 
@@ -446,20 +411,20 @@ def test_failure_before_research_offers_the_catalog_pool() -> None:
 
 
 def test_failure_without_anything_to_keep_is_not_partial() -> None:
-    state, _ = run_state()
+    state = run_state()
     _record_failure(state, RuntimeError("boom"))
 
     assert (state.run.status, state.run.partial) == ("failed", False)
 
 
 def test_salvage_survives_a_screening_failure(monkeypatch: pytest.MonkeyPatch) -> None:
-    state, _ = run_state()
+    state = run_state()
     state.pool = [{"artist": "Low", "title": "Words"}]
 
     def broken(*_: object) -> None:
         raise ValueError("bad")
 
-    monkeypatch.setattr("mixhound.services.pipeline.screen_research_result", broken)
+    monkeypatch.setattr("mixhound.services.discovery.screen_research_result", broken)
     _record_failure(state, RuntimeError("boom"))
 
     assert [track.title for track in state.run.unverified_leads] == ["Words"]

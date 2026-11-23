@@ -63,13 +63,18 @@ def test_session_errors_are_problem_details() -> None:
 
 def test_default_settings_seed_new_sessions() -> None:
     with TestClient(api(Harness())) as client:
-        saved = client.patch(f"{PREFIX}/settings", json={"mode": "agentic", "minutes": 5})
+        saved = client.patch(
+            f"{PREFIX}/settings",
+            json={"mode": "pipeline", "parallel_strategies": True, "minutes": 5},
+        )
         read = client.get(f"{PREFIX}/settings")
         session = client.post(f"{PREFIX}/sessions", json={"name": "Test"}).json()
         invalid = client.patch(f"{PREFIX}/settings", json={"year_from": 2000, "year_to": 1990})
 
     assert saved.json() == read.json()
-    assert (read.json()["mode"], read.json()["minutes"]) == ("agentic", 5)
+    assert saved.status_code == 200
+    assert read.json()["minutes"] == 5
+    assert {"mode", "parallel_strategies"}.isdisjoint(read.json())
     assert "version" not in read.json()
     assert session["settings"] == read.json()
     assert invalid.status_code == 422

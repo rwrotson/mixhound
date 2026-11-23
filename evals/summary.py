@@ -41,7 +41,6 @@ def metrics(run: DiscoveryRun) -> dict[str, float]:
         figures |= {
             "seconds": round(sum(stats.stages.values()), 1),
             "research_seconds": stats.stages.get(RESEARCH_STAGE),
-            "profile_seconds": stats.stages.get("profile"),
             "cost_usd": stats.cost_usd,
             "input_tokens": stats.input_tokens,
             "cached_input_tokens": stats.cached_input_tokens,

@@ -44,4 +44,4 @@ Return only JSON matching the schema, with no candidates: `sonic_profile`; `summ
 
 ## Strategy runs
 
-If the run data has a `strategy`, you are one of several parallel searches. Search only along the path it describes; `candidate_pool` and `budget` are already narrowed to it. If the run data has a `profile`, the references were already studied: don't research them again, and return that profile as `sonic_profile` unchanged. Without a `profile`, write `sonic_profile` as in step 1.
+If the run data has a `strategy`, the orchestrator delegated this search to you. Search only along the path it describes; `candidate_pool` and `budget` are already narrowed to it. If the run data has a `profile`, the references were already studied: don't research them again, and return that profile as `sonic_profile` unchanged. Without a `profile`, write `sonic_profile` as in step 1.

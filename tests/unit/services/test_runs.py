@@ -68,7 +68,10 @@ async def test_run_is_queued_executed_and_stored() -> None:
     assert (await harness.sessions.get(session.id)).run_ids == [run.id]  # type: ignore[union-attr]
     assert harness.events.history(run.id)[0] == RunStatusEvent(status="queued", position=1)
     assert await statuses(harness, run.id) == ["queued", "running", "completed"]
-    assert harness.diagnostics.payloads[run.id] == {"run_id": str(run.id), "session": "Test"}
+    assert harness.diagnostics.payloads[run.id] == {
+        "run_id": str(run.id),
+        "session_id": str(run.session_id),
+    }
     assert harness.executor.calls == [(run.id, 0)]
     assert run.id not in harness.service.active
 

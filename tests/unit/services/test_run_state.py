@@ -72,7 +72,7 @@ def test_usage_adds_up_and_helpers_are_not_research_searches() -> None:
         ),
     )
     current.add_usage("listening", LlmUsage(web_searches=2, turns=1))
-    current.add_usage("profile", LlmUsage(cost_usd=0.25))
+    current.add_usage("listening", LlmUsage(cost_usd=0.25))
 
     metrics = current.metrics
     assert metrics.llm_calls == 3

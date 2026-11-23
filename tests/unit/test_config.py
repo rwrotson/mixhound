@@ -9,7 +9,6 @@ from mixhound.infrastructure.skills import load_catalog
 from mixhound.services.skills import (
     LINK_SEARCH_SKILL,
     ORCHESTRATION_SKILL,
-    PROFILE_SKILL,
     RESEARCH_SKILL,
 )
 
@@ -29,7 +28,6 @@ def test_default_skills_dir_holds_the_packaged_skills() -> None:
 
     assert set(catalog.skills) >= {
         RESEARCH_SKILL,
-        PROFILE_SKILL,
         LINK_SEARCH_SKILL,
         ORCHESTRATION_SKILL,
     }

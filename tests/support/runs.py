@@ -31,9 +31,7 @@ class FakeExecutor:
         self.started = asyncio.Event()
         self.calls: list[tuple[UUID, int]] = []
 
-    async def execute(
-        self, state: RunState, session: DiscoverySession, history: RunHistory
-    ) -> dict[str, object]:
+    async def execute(self, state: RunState, history: RunHistory) -> dict[str, object]:
         run = state.run
         self.calls.append((run.id, len(history.runs)))
         try:
@@ -45,7 +43,7 @@ class FakeExecutor:
         else:
             run.status = "completed"
         run.finished_at = now_utc()
-        return {"run_id": str(run.id), "session": session.name}
+        return {"run_id": str(run.id), "session_id": str(run.session_id)}
 
 
 @dataclass

@@ -71,7 +71,6 @@ def test_settings_reject_reversed_years_and_blank_models() -> None:
 
     assert settings.model is None
     assert settings.helper_model == "openrouter:anthropic/claude-haiku-5-5"
-    assert settings.mode == "pipeline"
 
 
 def test_timestamps_must_be_timezone_aware() -> None:

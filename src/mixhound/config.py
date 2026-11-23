@@ -118,7 +118,7 @@ class LlmSettings(BaseModel):
     helper_model: str | None = Field(
         default=None,
         description=(
-            "Model of helper calls (sonic profile, listening links, page condensing);"
+            "Model of helper calls (listening links and page condensing);"
             " unset uses the default model"
         ),
     )

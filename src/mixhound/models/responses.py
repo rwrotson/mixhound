@@ -18,7 +18,6 @@ class ApiOut(BaseModel):
 class SettingsOut(ApiOut):
     """Research settings."""
 
-    mode: Literal["pipeline", "agentic"]
     model: str | None
     desired_count: int
     depth: Literal["quick", "standard", "deep"]
@@ -33,7 +32,6 @@ class SettingsOut(ApiOut):
     excluded_artists: list[str]
     exclude_reference_artists: bool
     exclude_previously_proposed_artists: bool
-    parallel_strategies: bool
 
 
 class ReferenceOut(ApiOut):

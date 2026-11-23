@@ -1,5 +1,4 @@
 import logging
-from collections.abc import Callable
 from dataclasses import dataclass
 
 from mixhound.models.domain import DiscoveryReference, DiscoveryRunInput
@@ -14,7 +13,7 @@ from mixhound.services.ports import (
     LeadGroup,
     TrackCatalog,
 )
-from mixhound.services.preparation import Preparation, ReferenceFacts
+from mixhound.services.preparation import ReferenceFacts
 
 log = logging.getLogger(__name__)
 
@@ -38,10 +37,6 @@ RELATION_TYPES = {
     "tribute",
     "producer",
 }
-
-
-def _never_cancelled() -> None:
-    return None
 
 
 def _group(recording: CatalogRecording, group: LeadGroup) -> list[CatalogLead]:
@@ -88,7 +83,7 @@ class ReferenceLookup:
 
 
 class Seeder:
-    """Server-side preparation before research: catalog facts, audio and a candidate pool."""
+    """Look up references in the catalog and measure preview audio."""
 
     def __init__(self, catalog: TrackCatalog, audio: AudioAnalyzer | None) -> None:
         self.catalog = catalog
@@ -131,27 +126,6 @@ class Seeder:
         facts.audio = await self._reference_audio(found, facts)
         return ReferenceLookup(facts, found, down)
 
-    async def prepare(
-        self,
-        run_input: DiscoveryRunInput,
-        exclusions: Exclusions,
-        pool_size: int,
-        check: Callable[[], None] = _never_cancelled,
-    ) -> Preparation:
-        """Gather reference facts and up to `pool_size` leads; `check` may abort between steps."""
-        preparation = Preparation()
-        catalog = True
-        seeds: list[tuple[DiscoveryReference, list[list[CatalogLead]]]] = []
-        for reference in seed_order(run_input):
-            check()
-            looked_up = await self.lookup(reference, catalog=catalog)
-            catalog = catalog and not looked_up.catalog_down
-            preparation.facts[reference.id] = looked_up.facts
-            if reference.polarity == "positive" and len(seeds) < MAX_SEED_REFERENCES:
-                seeds.append((reference, reference_leads(looked_up.recording)))
-        preparation.pool = _interleave(seeds, run_input, exclusions, pool_size)
-        return preparation
-
 
 def seed_order(run_input: DiscoveryRunInput) -> list[DiscoveryReference]:
     """The non-neutral references, highest priority first."""
@@ -159,18 +133,6 @@ def seed_order(run_input: DiscoveryRunInput) -> list[DiscoveryReference]:
         (item for item in run_input.references if item.polarity != "neutral"),
         key=lambda item: -item.priority,
     )
-
-
-def _interleave(
-    seeds: list[tuple[DiscoveryReference, list[list[CatalogLead]]]],
-    run_input: DiscoveryRunInput,
-    exclusions: Exclusions,
-    limit: int,
-) -> list[dict[str, object]]:
-    """Merge the leads round-robin across references and sources, skipping excluded ones."""
-    pool = LeadPool(run_input, exclusions)
-    pool.interleave(seeds, limit)
-    return pool.leads
 
 
 class LeadPool:

@@ -66,3 +66,10 @@ def test_validation_errors_are_problem_details() -> None:
     assert response.status_code == 422
     assert response.json()["detail"] == "Request validation failed"
     assert response.json()["errors"][0]["loc"] == ["path", "item_id"]
+
+
+def test_openapi_settings_have_no_research_mode() -> None:
+    schemas = create_app(Settings()).openapi()["components"]["schemas"]
+
+    for name in ("DiscoverySettings", "SettingsOut"):
+        assert {"mode", "parallel_strategies"}.isdisjoint(schemas[name]["properties"])

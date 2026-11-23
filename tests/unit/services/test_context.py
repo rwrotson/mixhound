@@ -6,7 +6,6 @@ from mixhound.models.domain import (
     DiscoveryReference,
     DiscoveryRun,
     DiscoveryRunInput,
-    DiscoverySession,
     DiscoverySettings,
     DiscoveryTrack,
     SonicProfile,
@@ -19,8 +18,6 @@ from mixhound.services.context import (
     build_context,
     excluded_artists,
     exclusions_from_history,
-    previous_profile,
-    profile_context,
     research_target,
 )
 from mixhound.services.exclusions import metadata_key
@@ -132,7 +129,6 @@ def test_off_references_are_left_out_of_prompts() -> None:
     prompt, _ = build_context(run, NO_HISTORY)
 
     assert [item["artist"] for item in payload(prompt)["references"]] == ["On"]  # type: ignore[attr-defined]
-    assert "Ignored" not in profile_context(run)
 
 
 def test_excluded_artists_are_settled_up_front() -> None:
@@ -184,13 +180,3 @@ def test_research_target_is_bounded() -> None:
     assert research_target(10, 60) == 30
     assert research_target(10, 20) == 20
     assert research_target(5, 60, shares=3) == 5
-
-
-def test_previous_profile_uses_the_latest_run_of_the_session() -> None:
-    session = DiscoverySession(name="x")
-    first, second = finished(session.id, "Old"), finished(session.id, "New")
-
-    found = previous_profile(session, RunHistory(runs=[second, first], tracks=[]))
-
-    assert found is not None
-    assert found.summary == "New"

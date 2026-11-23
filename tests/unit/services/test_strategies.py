@@ -79,7 +79,7 @@ def test_pool_split_sends_relations_to_collaborators() -> None:
 
 def test_merge_collapses_duplicates_and_unites_paths() -> None:
     first = ResearchOutput(
-        sonic_profile=SonicProfile(),
+        sonic_profile=SonicProfile(summary="Shared"),
         candidates=[
             candidate(
                 "Duster",
@@ -105,7 +105,6 @@ def test_merge_collapses_duplicates_and_unites_paths() -> None:
     )
     merged, overlap = merge_outputs(
         {"collaborators": first, "traits": second},
-        SonicProfile(summary="Shared"),
     )
     assert overlap == 1
     assert merged.sonic_profile.summary == "Shared"

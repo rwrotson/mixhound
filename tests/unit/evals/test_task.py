@@ -18,8 +18,8 @@ from mixhound.infrastructure.skills import load_catalog
 from mixhound.models.domain import DiscoverySettings, SonicProfile
 from mixhound.models.research import ResearchSource, ResearchSummary
 from mixhound.services.audio import AudioMatcher
+from mixhound.services.discovery import DiscoveryExecutor
 from mixhound.services.pages import PageInspector
-from mixhound.services.pipeline import ResearchPipeline
 from mixhound.services.ports import CatalogPage, CatalogRecording, SearchHit
 from mixhound.services.research import Effort, ResearchSteps
 from mixhound.services.seed import Seeder
@@ -65,25 +65,21 @@ class FixedModels:
 
 
 async def script(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
-    """Search, note the candidate, check it (agentic) or read its review (pipeline), answer."""
+    """Search, note the candidate, verify it and answer."""
     output = info.output_tools[0]
     if "links" in output.parameters_json_schema["properties"]:
         return ModelResponse(parts=[ToolCallPart(output.name, {"links": []})])
-    agentic = any(tool.name == "verify_candidates" for tool in info.function_tools)
-    second: tuple[str, dict[str, object]] = (
-        ("verify_candidates", {"notes": [1]}) if agentic else ("fetch_page", {"url": REVIEW})
-    )
     steps: list[list[tuple[str, dict[str, object]]]] = [
         [("search_web", {"query": "low words"})],
         [("record_candidate", {"candidate": FOUND.model_dump(mode="json")})],
-        [second],
+        [("verify_candidates", {"notes": [1]})],
         [(output.name, ANSWER.model_dump(mode="json"))],
     ]
     step = steps[sum(isinstance(message, ModelResponse) for message in messages)]
     return ModelResponse(parts=[ToolCallPart(name, args) for name, args in step])
 
 
-def pipeline() -> ResearchPipeline:
+def discovery() -> DiscoveryExecutor:
     catalog = FakeCatalog({("Low", "Words"): WORDS})
     fetch = FakeFetch(
         {"reviews.example/low-words": b"<html><body>Low - Words: slow.</body></html>"}
@@ -93,7 +89,7 @@ def pipeline() -> ResearchPipeline:
     agents = PydanticResearchAgents(
         FixedModels(FunctionModel(script)), Toolbox(fetch, catalog, search)
     )
-    return ResearchPipeline(
+    return DiscoveryExecutor(
         Seeder(catalog, None), verifier, AudioMatcher(None), ResearchSteps(agents, verifier, SKILLS)
     )
 
@@ -114,17 +110,15 @@ def dataset(inputs: DiscoveryCase) -> Dataset[DiscoveryCase, RunOutcome, CaseMet
 
 
 @pytest.mark.usefixtures("traced")
-@pytest.mark.parametrize("mode", ["pipeline", "agentic"])
-async def test_task_runs_a_case_and_the_evaluators_score_it(mode: str) -> None:
+async def test_task_runs_a_case_and_the_evaluators_score_it() -> None:
     inputs = case(year_from=1990, exclude_reference_artists=True, desired_count=2)
-    task = DiscoveryTask(pipeline(), {"mode": mode, "depth": None})
+    task = DiscoveryTask(discovery(), {"depth": None})
 
     report = await dataset(inputs).evaluate(task, progress=False)
 
     assert report.failures == []
     [result] = report.cases
     assert result.evaluator_failures == []
-    assert result.output.run.input.settings.mode == mode
     assert result.attributes["status"] == "completed"
     assert result.attributes["tracks"] == ["✓ Low — Words (70/None)"]
     assert result.metrics["verified"] == 1
@@ -134,14 +128,11 @@ async def test_task_runs_a_case_and_the_evaluators_score_it(mode: str) -> None:
     assert grounded.value == 0.5
     assert GUESSED in (grounded.reason or "")
     assert result.scores["calls_search_web"].value == 1
-    if mode == "agentic":
-        assert result.scores["checked_share"].value == 1.0
-        assert result.assertions["catalog_checked"].value is True
-    else:
-        assert "checked_share" not in result.scores
+    assert result.scores["checked_share"].value == 1.0
+    assert result.assertions["catalog_checked"].value is True
 
 
 def test_apply_overrides_keeps_settings_left_unset() -> None:
     settings = DiscoverySettings(depth="deep", minutes=20)
-    changed = apply_overrides(settings, {"depth": "quick", "minutes": None, "mode": "agentic"})
-    assert (changed.depth, changed.minutes, changed.mode) == ("quick", 20, "agentic")
+    changed = apply_overrides(settings, {"depth": "quick", "minutes": None})
+    assert (changed.depth, changed.minutes) == ("quick", 20)

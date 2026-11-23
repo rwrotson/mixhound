@@ -8,17 +8,16 @@ reach the network (deadwax, Brave, the LLM), so they are not part of `poe check`
 ```bash
 uv sync --all-groups                                     # the `evals` group: pydantic-evals, opentelemetry-sdk
 uv run poe evals run --case slowcore-strict --depth quick --out reports/baseline
-uv run poe evals run --mode agentic --model claude-code:opus --judge
-uv run poe evals compare reports/baseline/pipeline.json reports/next/pipeline.json
+uv run poe evals run --model claude-code:opus --judge
+uv run poe evals compare reports/baseline/pipeline.json reports/next/agentic.json
 ```
 
-`run` researches each case in pipeline and agentic mode (`--mode` picks one), prints a report per mode,
-then the agentic report against the pipeline one. Settings come from `.env` like the server's; storage
-is always in memory, so evals can run next to a server. Every case starts with no history.
-`--model --helper-model --depth --minutes --max-usd --effort --count --parallel` override the case
+`run` researches each case with the discovery orchestrator and prints a report. Settings come
+from `.env` like the server's. Evals use in-memory storage, and every case starts with no history.
+`--model --helper-model --depth --minutes --max-usd --effort --count` override the case
 settings. `--repeat` and `--concurrency` (default 1, because MusicBrainz allows one request per second)
-control the runs. `--out` saves `<mode>.json` reports with each case's run and diagnostic, which
-`compare` reads back.
+control the runs. `--out` saves an `agentic.json` report with each case's run and diagnostic.
+`compare` accepts any two saved reports, including earlier pipeline reports.
 
 Cases live in `datasets/discovery.yaml`. They were converted from mixtable's
 `server/tools/discovery_eval_fixtures.json`, with local references turned into manual ones.
@@ -26,7 +25,7 @@ Cases live in `datasets/discovery.yaml`. They were converted from mixtable's
 ## Metrics (from each run, V1 `summarize`)
 
 verified, leads, verified_share, distinct_artist_share, mean_similarity, mean_audio_similarity,
-seconds, research_seconds, profile_seconds, cost_usd, input/cached/output tokens, web_searches,
+seconds, research_seconds, cost_usd, input/cached/output tokens, web_searches,
 research_searches, candidates, sonic_evidence_share, overlap. Attributes: status, failure, partial,
 tracks (`✓` verified, `·` lead, with research/audio similarity), strategies, rejections.
 
@@ -40,7 +39,7 @@ tracks (`✓` verified, `·` lead, with research/audio similarity), strategies, 
 | `KnownReferenceIds` | assertion: answers and tracks cite only the run's reference IDs |
 | `Novelty` | `distinct_artist_share`, `new_artist_share` (artists not among the references) |
 | `GroundedUrls` | `grounded_url_share`: the share of answer URLs that a tool returned or the agent opened |
-| `CatalogCheckedBeforeAnswer` | agentic only: `catalog_checked`, `checked_share` of answered candidates passed to `verify_candidates` |
+| `CatalogCheckedBeforeAnswer` | `catalog_checked`, `checked_share` of answered candidates passed to `verify_candidates` |
 | `ToolUsage` | `tool_calls` and `calls_<tool>` counts |
 | `InstructionFit` (`--judge`) | the helper model's `instruction_fit` score and pass |
 

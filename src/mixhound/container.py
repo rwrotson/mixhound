@@ -27,8 +27,8 @@ from mixhound.infrastructure.storage.owner import claim_owner
 from mixhound.memory.repository import DiagnosticsRepository, RunRepository, SessionRepository
 from mixhound.models.responses import ProvidersOut
 from mixhound.services.audio import AudioAnalyzer, AudioMatcher
+from mixhound.services.discovery import DiscoveryExecutor
 from mixhound.services.pages import PageInspector
-from mixhound.services.pipeline import ResearchPipeline
 from mixhound.services.ports import (
     AudioDecoder,
     Cache,
@@ -70,7 +70,7 @@ class Container:
     search: WebSearch | None
     queue: RunQueue
     models: ModelFactory
-    pipeline: ResearchPipeline
+    discovery: DiscoveryExecutor
     sessions: SessionService
     runs: RunService
     providers: ProvidersOut
@@ -172,7 +172,7 @@ async def open_container(settings: Settings) -> AsyncIterator[Container]:
         )
         agents = PydanticResearchAgents(models, Toolbox(pages, catalog, search, condenser))
         repositories = open_repositories(settings)
-        pipeline = ResearchPipeline(
+        discovery = DiscoveryExecutor(
             Seeder(catalog, audio),
             verifier,
             AudioMatcher(audio),
@@ -183,7 +183,7 @@ async def open_container(settings: Settings) -> AsyncIterator[Container]:
             repositories.runs,
             repositories.diagnostics,
             queue,
-            pipeline,
+            discovery,
             events=RunEvents(),
             owner=owner,
         )
@@ -202,7 +202,7 @@ async def open_container(settings: Settings) -> AsyncIterator[Container]:
             search=search,
             queue=queue,
             models=models,
-            pipeline=pipeline,
+            discovery=discovery,
             sessions=SessionService(repositories.sessions, repositories.runs, PageInspector(pages)),
             runs=runs,
             providers=providers_status(settings, search=search, audio=audio is not None),

@@ -53,7 +53,7 @@ async def _before_request(
     deps = ctx.deps
     cost = ctx.usage.cost
     if cost is not None and deps.workspace is not None:
-        # In agentic mode the cap covers the run: finished delegated researches count too.
+        # The cap includes completed delegated research.
         cost += Decimal(str(delegated_cost(deps.state)))
     check_budget(cost, deps.call.max_usd)
     # Like V1's PostToolUse hook: researching calls see the clock once they have acted.

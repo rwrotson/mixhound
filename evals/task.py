@@ -10,7 +10,7 @@ from mixhound.models.domain import (
     DiscoverySession,
     DiscoverySettings,
 )
-from mixhound.services.pipeline import ResearchPipeline
+from mixhound.services.discovery import DiscoveryExecutor
 from mixhound.services.run_state import RunState
 
 
@@ -21,12 +21,12 @@ def apply_overrides(settings: DiscoverySettings, overrides: Mapping[str, Any]) -
 
 
 class DiscoveryTask:
-    """Runs one case through the research pipeline, as the run queue would."""
+    """Runs one case through the discovery orchestrator, as the run queue would."""
 
     def __init__(
-        self, pipeline: ResearchPipeline, overrides: Mapping[str, Any] | None = None
+        self, discovery: DiscoveryExecutor, overrides: Mapping[str, Any] | None = None
     ) -> None:
-        self.pipeline = pipeline
+        self.discovery = discovery
         self.overrides = dict(overrides or {})
 
     async def __call__(self, case: DiscoveryCase) -> RunOutcome:
@@ -48,8 +48,6 @@ class DiscoveryTask:
         )
         # The run executes in the case's own context, so its agent spans join the case's span
         # tree, and with no history, so one case's tracks never exclude another's.
-        diagnostic = await self.pipeline.execute(
-            RunState(run), session, RunHistory(runs=[], tracks=[])
-        )
+        diagnostic = await self.discovery.execute(RunState(run), RunHistory(runs=[], tracks=[]))
         summary.record(run, diagnostic)
         return RunOutcome(run=run, diagnostic=diagnostic)

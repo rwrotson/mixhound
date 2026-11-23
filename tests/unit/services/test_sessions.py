@@ -25,7 +25,7 @@ from tests.support.runs import Harness, positive
 
 async def test_new_session_starts_from_the_default_settings() -> None:
     harness = Harness()
-    defaults = DiscoverySettings(mode="agentic", minutes=5)
+    defaults = DiscoverySettings(minutes=5)
     sessions = harness.session_service
     assert await sessions.save_default_settings(defaults) == defaults
 

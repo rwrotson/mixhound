@@ -15,7 +15,6 @@ from mixhound.config import Settings, StorageSettings
 from mixhound.container import open_container
 from mixhound.models.domain import DiscoverySettings
 
-MODES = ("pipeline", "agentic")
 type Report = EvaluationReport[Any, Any, Any]
 
 
@@ -38,7 +37,6 @@ def overrides(args: argparse.Namespace) -> dict[str, Any]:
         "max_usd": args.max_usd,
         "reasoning_effort": args.effort,
         "desired_count": args.count,
-        "parallel_strategies": True if args.parallel else None,
     }
 
 
@@ -53,41 +51,35 @@ def load(path: Path) -> Report:
     return EvaluationReportAdapter.validate_json(path.read_bytes())
 
 
-async def evaluate_modes(dataset: DiscoveryDataset, args: argparse.Namespace) -> dict[str, Report]:
-    """Evaluate the dataset once per requested mode with real models."""
+async def evaluate(dataset: DiscoveryDataset, args: argparse.Namespace) -> Report:
+    """Evaluate the dataset with the discovery orchestrator."""
     settings = Settings().model_copy(update={"storage": StorageSettings(backend="memory")})
     tracing.enable()
-    reports: dict[str, Report] = {}
     async with open_container(settings) as container:
         for evaluator in default_evaluators():
             dataset.add_evaluator(evaluator)
         if args.judge:
             dataset.add_evaluator(InstructionFit(container.models.model(helper=True)))
-        for mode in MODES if args.mode == "both" else (args.mode,):
-            task = DiscoveryTask(container.pipeline, overrides(args) | {"mode": mode})
-            reports[mode] = await dataset.evaluate(
-                task,
-                name=mode,
-                task_name="discovery",
-                max_concurrency=args.concurrency,
-                repeat=args.repeat,
-                metadata={"mode": mode, **{k: v for k, v in task.overrides.items() if v}},
-            )
-    return reports
+        task = DiscoveryTask(container.discovery, overrides(args))
+        return await dataset.evaluate(
+            task,
+            name="agentic",
+            task_name="discovery",
+            max_concurrency=args.concurrency,
+            repeat=args.repeat,
+            metadata={key: value for key, value in task.overrides.items() if value is not None},
+        )
 
 
 def command_run(args: argparse.Namespace) -> None:
-    """Evaluate cases in each mode, print the reports and compare the modes."""
+    """Evaluate cases, print the report and optionally save it."""
     dataset = load_dataset(Path(args.dataset), args.case)
-    reports = asyncio.run(evaluate_modes(dataset, args))
-    for mode, report in reports.items():
-        report.print(include_averages=True)
-        if args.out:
-            save(report, Path(args.out) / f"{mode}.json")
-    if len(reports) == len(MODES):
-        reports["agentic"].print(baseline=reports["pipeline"], include_averages=True)
+    report = asyncio.run(evaluate(dataset, args))
+    report.print(include_averages=True)
     if args.out:
-        sys.stdout.write(f"Reports written to {args.out}\n")
+        path = Path(args.out) / "agentic.json"
+        save(report, path)
+        sys.stdout.write(f"Report written to {path}\n")
 
 
 def command_compare(args: argparse.Namespace) -> None:
@@ -103,10 +95,11 @@ def build_parser() -> argparse.ArgumentParser:
         epilog="See evals/README.md for the commands and the scores.",
     )
     commands = parser.add_subparsers(dest="command", required=True)
-    run = commands.add_parser("run", help="research the cases with real models (spends credits)")
+    run = commands.add_parser(
+        "run", allow_abbrev=False, help="research the cases with real models (spends credits)"
+    )
     run.add_argument("--dataset", default=str(DATASET))
     run.add_argument("--case", action="append", default=[], help="case name; repeatable")
-    run.add_argument("--mode", choices=(*MODES, "both"), default="both")
     run.add_argument("--model")
     run.add_argument("--helper-model")
     run.add_argument("--depth", choices=_choices("depth"))
@@ -114,11 +107,10 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--max-usd", type=float, help="research spending cap (default 3)")
     run.add_argument("--effort", choices=_choices("reasoning_effort"))
     run.add_argument("--count", type=int, help="desired verified results")
-    run.add_argument("--parallel", action="store_true", help="parallel strategies (pipeline)")
     run.add_argument("--repeat", type=int, default=1, help="runs per case")
     run.add_argument("--concurrency", type=int, default=1, help="cases researched at once")
     run.add_argument("--judge", action="store_true", help="add the LLM instruction-fit judge")
-    run.add_argument("--out", help="folder for <mode>.json reports")
+    run.add_argument("--out", help="folder for the agentic.json report")
     run.set_defaults(handler=command_run)
     compare = commands.add_parser("compare", help="compare two saved reports")
     compare.add_argument("before")

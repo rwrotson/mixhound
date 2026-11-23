@@ -142,7 +142,7 @@ def test_comparable_url_drops_scheme_www_fragment_and_slash(url: str, expected: 
 
 
 def test_span_evaluators_skip_runs_without_spans() -> None:
-    inputs = case(mode="agentic")
+    inputs = case()
     diagnostic = {"answer": answer(candidate(listening_urls=["https://x.example/t"]))}
     ctx = context(inputs, outcome(inputs, diagnostic=diagnostic))
     assert GroundedUrls().evaluate(ctx) == {}
@@ -164,14 +164,8 @@ def test_grounded_urls_lists_urls_no_tool_returned() -> None:
     }
 
 
-def test_catalog_check_is_not_scored_in_pipeline_mode() -> None:
-    inputs = case(mode="pipeline")
-    ctx = context(inputs, outcome(inputs), spans=SpanTree())
-    assert CatalogCheckedBeforeAnswer().evaluate(ctx) == {}
-
-
 def test_catalog_check_fails_an_agentic_answer_without_a_check() -> None:
-    inputs = case(mode="agentic")
+    inputs = case()
     diagnostic = {"answer": answer(candidate())}
     ctx = context(inputs, outcome(inputs, diagnostic=diagnostic), spans=SpanTree())
     assert CatalogCheckedBeforeAnswer().evaluate(ctx) == {

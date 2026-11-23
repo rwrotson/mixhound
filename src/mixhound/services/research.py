@@ -1,45 +1,24 @@
-import asyncio
 import logging
 import time
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Literal, Protocol
 
-from mixhound.memory.context import RunHistory
 from mixhound.models.domain import (
     DiscoveryListeningLink,
     DiscoveryResearchResult,
-    DiscoverySession,
     DiscoveryTrack,
-    SonicProfile,
     StrategyMetrics,
 )
 from mixhound.models.research import LinkSearchOutput, ResearchCandidate, ResearchOutput
 from mixhound.services.budgets import DEPTH_BUDGETS, HELPER_REQUESTS
-from mixhound.services.context import (
-    StrategyShare,
-    build_context,
-    previous_profile,
-    profile_context,
-    research_target,
-)
+from mixhound.services.context import research_target
 from mixhound.services.errors import MixhoundError
-from mixhound.services.evidence import merge_outputs, noted_output
+from mixhound.services.evidence import noted_output
 from mixhound.services.listening import followup_prompt, missing_links, proposed_links
-from mixhound.services.preparation import Preparation
-from mixhound.services.run_state import RESEARCH_STAGE, RunState
+from mixhound.services.run_state import RunState
 from mixhound.services.salvage import NOTES_SOURCE
-from mixhound.services.skills import (
-    LINK_SEARCH_SKILL,
-    ORCHESTRATION_SKILL,
-    PROFILE_SKILL,
-    SkillCatalog,
-)
-from mixhound.services.strategies import (
-    STRATEGIES,
-    split_pool,
-    strategy_budget,
-    strategy_max_usd,
-)
+from mixhound.services.skills import LINK_SEARCH_SKILL, ORCHESTRATION_SKILL, SkillCatalog
+from mixhound.services.strategies import STRATEGIES, strategy_budget
 from mixhound.services.verification import ResultVerifier, likely_result
 
 if TYPE_CHECKING:
@@ -47,9 +26,8 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-# Time limit of the short helper calls (profile pass, listening-link search).
+# Time limit of the listening-link search.
 HELPER_SECONDS = 300
-PROFILE_MAX_USD = 0.5
 MAX_FOLLOWUP_TRACKS = 15
 FOLLOWUP_MAX_USD = 0.75
 # The notes are the research's only record of its candidates; the answer lists none.
@@ -114,10 +92,6 @@ class ResearchAgents(Protocol):
         """Research candidates."""
         ...
 
-    async def profile(self, state: RunState, call: AgentCall, prompt: str) -> SonicProfile:
-        """Write the references' sonic profile."""
-        ...
-
     async def find_links(self, state: RunState, call: AgentCall, prompt: str) -> LinkSearchOutput:
         """Find track pages of known recordings."""
         ...
@@ -125,7 +99,7 @@ class ResearchAgents(Protocol):
     async def orchestrate(
         self, state: RunState, call: AgentCall, prompt: str, workspace: AgenticWorkspace
     ) -> ResearchOutput:
-        """Research candidates in agentic mode, seeding and verifying through the workspace."""
+        """Research candidates, seeding and verifying through the workspace."""
         ...
 
 
@@ -138,7 +112,7 @@ def _partial(state: RunState, error: ResearchError) -> ResearchOutput | None:
 
 
 class ResearchSteps:
-    """Agent calls of one run: the sonic profile, the research itself and link follow-up."""
+    """Agent calls for orchestration, delegated research and link follow-up."""
 
     def __init__(
         self, agents: ResearchAgents, verifier: ResultVerifier, skills: SkillCatalog
@@ -156,7 +130,7 @@ class ResearchSteps:
             self.skills.research_instructions(strategy=strategy),
             settings.model,
             settings.reasoning_effort,
-            strategy_max_usd(settings.max_usd) if strategy else settings.max_usd,
+            settings.max_usd,
             notes=True,
             requests=budget.requests,
             candidates=budget.candidates,
@@ -165,14 +139,6 @@ class ResearchSteps:
             ),
             min_searches=budget.searches,
         )
-
-    async def research(self, state: RunState, prompt: str) -> ResearchOutput:
-        """Run the main research; a cut-off answer falls back to its interim notes."""
-        call = self._research_call(state, "research", strategy=False)
-        try:
-            return await self.agents.research(state, call, prompt + NOTES_REMINDER)
-        except ResearchError as error:
-            return self._noted(state, error)
 
     async def orchestrate(
         self, state: RunState, prompt: str, workspace: AgenticWorkspace
@@ -204,40 +170,15 @@ class ResearchSteps:
         state.stop_early(error.code, NOTES_SOURCE)
         return partial
 
-    async def profile(
-        self,
-        state: RunState,
-        session: DiscoverySession,
-        preparation: Preparation | None,
-        history: RunHistory,
-    ) -> SonicProfile | None:
-        """The session's previous profile, else one short profile-only pass."""
-        profile = previous_profile(session, history)
-        if profile is not None:
-            return profile
-        settings = state.run.input.settings
-        call = AgentCall(
-            "profile",
-            HELPER_SECONDS,
-            self.skills.get(PROFILE_SKILL).instructions(),
-            settings.model,
-            settings.reasoning_effort,
-            PROFILE_MAX_USD,
-        )
-        try:
-            return await self.agents.profile(state, call, profile_context(state.run, preparation))
-        except ResearchError as error:
-            state.check()
-            log.warning("discovery_profile_failed run=%s code=%s", state.run.id, error.code)
-            return None
-
-    async def _strategy(
-        self, state: RunState, name: str, prompt: str, call: AgentCall | None = None
+    async def delegate(
+        self, state: RunState, name: str, prompt: str, seconds: float, max_usd: float
     ) -> ResearchOutput:
-        """One strategy's research; interim notes stand in for an answer cut off by a limit."""
+        """Run a delegated strategy and keep its interim notes if it is cut off."""
+        call = replace(
+            self._research_call(state, name, strategy=True), seconds=seconds, max_usd=max_usd
+        )
         metrics = state.metrics.strategies[name] = StrategyMetrics()
         started = time.monotonic()
-        call = call or self._research_call(state, name, strategy=True)
         try:
             output = await self.agents.research(state, call, prompt + NOTES_REMINDER)
         except ResearchError as error:
@@ -262,74 +203,6 @@ class ResearchSteps:
                 metrics.web_searches = usage.web_searches
         metrics.candidates = len(output.candidates)
         return output
-
-    async def delegate(
-        self, state: RunState, name: str, prompt: str, seconds: float, max_usd: float
-    ) -> ResearchOutput:
-        """One strategy's research delegated by the orchestrator, within the time and money left."""
-        call = replace(
-            self._research_call(state, name, strategy=True), seconds=seconds, max_usd=max_usd
-        )
-        return await self._strategy(state, name, prompt, call)
-
-    async def _research_parallel(
-        self,
-        state: RunState,
-        prompts: dict[str, str],
-        profile: SonicProfile | None,
-    ) -> ResearchOutput:
-        """Run every strategy at once; the run fails only when all of them failed."""
-        answers = await asyncio.gather(
-            *(self._strategy(state, name, prompt) for name, prompt in prompts.items()),
-            return_exceptions=True,
-        )
-        state.check()
-        outputs: dict[str, ResearchOutput] = {}
-        errors: list[tuple[str, BaseException]] = []
-        for name, answer in zip(prompts, answers, strict=True):
-            if isinstance(answer, ResearchOutput):
-                outputs[name] = answer
-            else:
-                errors.append((name, answer))
-        for name, error in errors:
-            if not isinstance(error, ResearchError):
-                log.error(
-                    "discovery_strategy_crashed run=%s strategy=%s",
-                    state.run.id,
-                    name,
-                    exc_info=error,
-                )
-                state.metrics.strategies[name].failed = "process_failure"
-        if not outputs:
-            raise errors[0][1]
-        merged, state.metrics.overlap = merge_outputs(outputs, profile)
-        return merged
-
-    async def research_strategies(
-        self,
-        state: RunState,
-        session: DiscoverySession,
-        preparation: Preparation | None,
-        history: RunHistory,
-    ) -> ResearchOutput:
-        """Experimental parallel mode: one profile, then one research per strategy."""
-        run = state.run
-        with state.enter("profile"):
-            profile = await self.profile(state, session, preparation, history)
-        with state.enter("context"):
-            budget = strategy_budget(run.input.settings.depth)
-            pools = split_pool(preparation.pool if preparation else [])
-            prompts = {
-                name: build_context(
-                    run,
-                    history,
-                    preparation,
-                    StrategyShare(name, description, profile, pools[name], budget, len(STRATEGIES)),
-                )[0]
-                for name, description in STRATEGIES.items()
-            }
-        with state.enter(RESEARCH_STAGE):
-            return await self._research_parallel(state, prompts, profile)
 
     async def followup(self, state: RunState, result: DiscoveryResearchResult) -> None:
         """Ask a cheaper model for track pages the catalogs could not supply; verify each one."""

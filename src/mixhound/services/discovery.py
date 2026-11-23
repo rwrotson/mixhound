@@ -1,12 +1,11 @@
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable, Coroutine
+from collections.abc import Coroutine
 from typing import Literal
 
 from mixhound.memory.context import RunHistory
 from mixhound.models.domain import (
     DiscoveryResearchResult,
-    DiscoverySession,
     SonicProfile,
     now_utc,
 )
@@ -26,7 +25,6 @@ from mixhound.services.evidence import (
 )
 from mixhound.services.exclusions import Exclusions
 from mixhound.services.listening import missing_links
-from mixhound.services.preparation import Preparation, lead_artists
 from mixhound.services.research import ResearchError, ResearchSteps
 from mixhound.services.run_state import RESEARCH_STAGE, RunCancelledError, RunState
 from mixhound.services.salvage import SALVAGE_SOURCE, partial_message, salvaged_output
@@ -37,8 +35,8 @@ from mixhound.services.verification import ResultVerifier, promote_album_sources
 log = logging.getLogger(__name__)
 
 
-class ResearchPipeline:
-    """One run's stages in pipeline mode: prepare, research, verify, publish."""
+class DiscoveryExecutor:
+    """Execute an orchestrated discovery run and publish verified results."""
 
     def __init__(
         self,
@@ -52,16 +50,14 @@ class ResearchPipeline:
         self.audio_matcher = audio_matcher
         self.steps = steps
 
-    async def execute(
-        self, state: RunState, session: DiscoverySession, history: RunHistory
-    ) -> dict[str, object]:
+    async def execute(self, state: RunState, history: RunHistory) -> dict[str, object]:
         """Run every stage, record on the run how it ended and return its diagnostic.
 
         Storing the run and the diagnostic is left to the caller.
         """
         state.run.status = "running"
         try:
-            await self._stages(state, session, history)
+            await self._research(state, history)
         except (
             RunCancelledError,
             asyncio.CancelledError,
@@ -74,30 +70,7 @@ class ResearchPipeline:
             _record_failure(state, error)
         return _finish(state)
 
-    async def _stages(
-        self, state: RunState, session: DiscoverySession, history: RunHistory
-    ) -> None:
-        """Prepare the run, research it, verify the results and publish them."""
-        run = state.run
-        if run.input.settings.mode == "agentic":
-            await self._agentic(state, history)
-            return
-        with state.enter("prepare"):
-            exclusions = state.exclusions = exclusions_from_history(history)
-            preparation = await self._prepare(state, exclusions)
-        output: ResearchOutput
-        if run.input.settings.parallel_strategies:
-            output = await _salvaging(
-                state, self.steps.research_strategies(state, session, preparation, history)
-            )
-        else:
-            with state.enter("context"):
-                prompt, exclusions = build_context(run, history, preparation)
-            with state.enter(RESEARCH_STAGE):
-                output = await _salvaging(state, self.steps.research(state, prompt))
-        await self.finalize(state, output, preparation, exclusions)
-
-    async def _agentic(self, state: RunState, history: RunHistory) -> None:
+    async def _research(self, state: RunState, history: RunHistory) -> None:
         """Let the orchestrator seed, research and check, then verify and publish as usual."""
         run = state.run
         with state.enter("prepare"):
@@ -116,9 +89,7 @@ class ResearchPipeline:
             output = await _salvaging(
                 state, self._orchestrate(state, prompt + ORCHESTRATION_NOTE, workspace)
             )
-        await self.finalize(
-            state, output, workspace.preparation, exclusions, complete=workspace.complete
-        )
+        await self._finalize(state, output, workspace, exclusions)
 
     async def _orchestrate(
         self, state: RunState, prompt: str, workspace: AgenticWorkspace
@@ -140,53 +111,33 @@ class ResearchPipeline:
         merged, state.metrics.overlap = merge_outputs({RESEARCH_STAGE: own, **workspace.delegated})
         return merged
 
-    async def finalize(
+    async def _finalize(
         self,
         state: RunState,
         output: ResearchOutput,
-        preparation: Preparation,
+        workspace: AgenticWorkspace,
         exclusions: Exclusions,
-        *,
-        complete: Callable[[], Awaitable[None]] | None = None,
     ) -> None:
-        """Screen, verify and publish a research answer; the same in both modes.
-
-        `complete` fills reference facts the research skipped before the audio comparison.
-        """
+        """Screen, verify and publish a research answer."""
         run = state.run
         result = state.salvage = research_result(output, run.input)
         state.metrics.candidates = len(result.results) + len(result.unverified_leads)
         state.metrics.sonic_evidence = sum(
             has_sonic_evidence(track) for track in result.results + result.unverified_leads
         )
-        await self._verify(state, result, preparation, exclusions, complete)
+        await self._verify(state, result, workspace, exclusions)
         state.check()
         run.results = result.results
         run.unverified_leads = result.unverified_leads
         run.sonic_profile = result.sonic_profile
         run.status = "completed"
 
-    async def _prepare(self, state: RunState, exclusions: Exclusions) -> Preparation:
-        """Gather catalog facts, reference audio and a candidate pool."""
-        run_input = state.run.input
-        preparation = await self.seeder.prepare(
-            run_input,
-            exclusions,
-            DEPTH_BUDGETS[run_input.settings.depth].pool,
-            state.check,
-        )
-        state.metrics.pool_size = len(preparation.pool)
-        state.pool = preparation.pool
-        state.focus_names = lead_artists(preparation.pool)
-        return preparation
-
     async def _verify(
         self,
         state: RunState,
         result: DiscoveryResearchResult,
-        preparation: Preparation,
+        workspace: AgenticWorkspace,
         exclusions: Exclusions,
-        complete: Callable[[], Awaitable[None]] | None,
     ) -> None:
         """Screen, confirm, link, listen to and compare the results, then publish them."""
         run_input = state.run.input
@@ -212,9 +163,8 @@ class ResearchPipeline:
         with state.enter("listening_verification"):
             await self.verifier.confirm_links(state, result)
         with state.enter("audio"):
-            if complete is not None:
-                await complete()
-            await self.audio_matcher.compare(state, result, preparation)
+            await workspace.complete()
+            await self.audio_matcher.compare(state, result, workspace.preparation)
         with state.enter("publish"):
             state.rejections += publish_result(result, run_input, state.confirmed)
 
@@ -304,7 +254,6 @@ def _finish(state: RunState) -> dict[str, object]:
     return {
         "run_id": str(run.id),
         "session_id": str(run.session_id),
-        "mode": settings.mode,
         "model": settings.model,
         "finished_at": run.finished_at.isoformat(),
         **diagnostic,

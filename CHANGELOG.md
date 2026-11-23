@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+- Run discovery through the orchestrator and remove `mode` and `parallel_strategies` from the API.
+
 ## v0.1.1 (2026-11-21)
 
 ### Fix

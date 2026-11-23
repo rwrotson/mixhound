@@ -1,13 +1,10 @@
-import pytest
-
 from mixhound.infrastructure.cache import MemoryCache
 from mixhound.models.domain import DiscoveryReference, DiscoveryRunInput, DiscoverySettings
 from mixhound.services.audio import AudioAnalyzer
 from mixhound.services.exclusions import Exclusions
 from mixhound.services.identity import recording_key
 from mixhound.services.ports import CatalogLead, CatalogRecording, LeadGroup, Preview
-from mixhound.services.run_state import RunCancelledError
-from mixhound.services.seed import Seeder, _interleave
+from mixhound.services.seed import LeadPool, Seeder, reference_leads
 from tests.fakes import FakeCatalog, FakeDecoder, FakeFetch
 from tests.support.factories import clicks
 
@@ -59,12 +56,8 @@ def test_pool_interleaves_references_and_respects_exclusions() -> None:
             ],
         ),
     ]
-    pool = _interleave(
-        seeds,
-        run_input,
-        Exclusions(prior_keys=frozenset({recording_key("Dale Cooper", "Prior")})),
-        limit=10,
-    )
+    exclusions = Exclusions(prior_keys=frozenset({recording_key("Dale Cooper", "Prior")}))
+    pool = LeadPool(run_input, exclusions).interleave(seeds, limit=10)
     assert [(item["artist"], item["title"]) for item in pool] == [
         ("Povarovo", "Song 0"),
         ("Dale Cooper", "Fresh"),
@@ -72,7 +65,7 @@ def test_pool_interleaves_references_and_respects_exclusions() -> None:
     ]
     assert pool[0]["reference_id"] == str(first.id)
     assert pool[0]["via"] == "ListenBrainz recording of Fogh Depot — Anticyclone"
-    assert len(_interleave(seeds, run_input, Exclusions(), limit=2)) == 2
+    assert len(LeadPool(run_input, Exclusions()).interleave(seeds, limit=2)) == 2
 
 
 def test_pool_excludes_reference_and_prior_artists_when_asked() -> None:
@@ -98,7 +91,8 @@ def test_pool_excludes_reference_and_prior_artists_when_asked() -> None:
         )
     ]
 
-    pool = _interleave(seeds, run_input, Exclusions(prior_artists=frozenset({"codeine"})), 10)
+    exclusions = Exclusions(prior_artists=frozenset({"codeine"}))
+    pool = LeadPool(run_input, exclusions).interleave(seeds, 10)
 
     assert [item["artist"] for item in pool] == ["Duster"]
 
@@ -124,76 +118,30 @@ async def test_seeder_collects_facts_and_leads_without_network() -> None:
         }
     )
 
-    prepared = await Seeder(catalog, None).prepare(
-        DiscoveryRunInput(references=[words]), Exclusions(), pool_size=10
-    )
+    lookup = await Seeder(catalog, None).lookup(words)
 
-    facts = prepared.facts[words.id]
+    facts = lookup.facts
     assert (facts.mbid, facts.artist_mbids) == ("r1", ("m1",))
     assert facts.tags == ["slowcore", "sad", "dream"]
-    assert [item["artist"] for item in prepared.pool] == ["Codeine", "Alan Sparhawk"]
+    assert [item.artist for group in reference_leads(lookup.recording) for item in group] == [
+        "Codeine",
+        "Alan Sparhawk",
+    ]
     assert catalog.calls == [("reference", "Low", "Words", None, None)]
 
 
-async def test_lead_groups_follow_v1_order_and_caps() -> None:
+def test_lead_groups_follow_v1_order_and_caps() -> None:
     leads = (
         *(lead("musicbrainz_relations", f"Rel {i}", relation="collaboration") for i in range(8)),
         *(lead("lastfm_similar_artists", f"Fm {i}") for i in range(10)),
         *(lead("lastfm_similar_tracks", f"Track {i}", "T") for i in range(20)),
         lead("lb_radio", "Radio", "R"),
     )
-    words = reference("Low", "Words")
-    catalog = FakeCatalog({("Low", "Words"): CatalogRecording("Low", "Words", leads=leads)})
 
-    prepared = await Seeder(catalog, None).prepare(
-        DiscoveryRunInput(references=[words]), Exclusions(), pool_size=100
-    )
+    groups = reference_leads(CatalogRecording("Low", "Words", leads=leads))
 
-    artists = [str(item["artist"]) for item in prepared.pool]
-    assert artists[:3] == ["Track 0", "Fm 0", "Rel 0"]
-    assert sum(name.startswith("Track") for name in artists) == 15
-    assert sum(name.startswith("Fm") for name in artists) == 8
-    assert sum(name.startswith("Rel") for name in artists) == 6
-    assert "Radio" not in artists
-
-
-async def test_neutral_references_are_skipped_and_negative_ones_give_no_leads() -> None:
-    neutral = reference("A", "1", polarity="neutral")
-    negative = reference("B", "2", polarity="negative", priority=5)
-    positive = reference("C", "3", priority=1)
-    recording = CatalogRecording("X", "Y", leads=(lead("lastfm_similar_tracks", "Lead", "L"),))
-    catalog = FakeCatalog({("B", "2"): recording, ("C", "3"): recording})
-
-    prepared = await Seeder(catalog, None).prepare(
-        DiscoveryRunInput(references=[neutral, negative, positive]), Exclusions(), pool_size=5
-    )
-
-    assert [call[1] for call in catalog.calls] == ["B", "C"]
-    assert set(prepared.facts) == {negative.id, positive.id}
-    assert [item["reference_id"] for item in prepared.pool] == [str(positive.id)]
-
-
-async def test_catalog_outage_stops_further_lookups() -> None:
-    catalog = FakeCatalog(down=True)
-    references = [reference("A", "1"), reference("B", "2")]
-
-    prepared = await Seeder(catalog, None).prepare(
-        DiscoveryRunInput(references=references), Exclusions(), pool_size=5
-    )
-
-    assert len(catalog.calls) == 1
-    assert prepared.pool == []
-    assert all(facts.tags == [] for facts in prepared.facts.values())
-
-
-async def test_check_aborts_preparation() -> None:
-    def cancelled() -> None:
-        raise RunCancelledError
-
-    with pytest.raises(RunCancelledError):
-        await Seeder(FakeCatalog(), None).prepare(
-            DiscoveryRunInput(references=[reference("A", "1")]), Exclusions(), 5, cancelled
-        )
+    assert [group[0].artist for group in groups] == ["Track 0", "Fm 0", "Rel 0"]
+    assert [len(group) for group in groups] == [15, 8, 6]
 
 
 async def test_reference_audio_comes_from_the_first_preview_that_decodes() -> None:
@@ -206,11 +154,9 @@ async def test_reference_audio_comes_from_the_first_preview_that_decodes() -> No
     decoder = FakeDecoder({b"broken": ValueError("bad"), b"ok": clicks(100)})
     words = reference("Low", "Words")
 
-    prepared = await Seeder(catalog, AudioAnalyzer(fetch, decoder, MemoryCache())).prepare(
-        DiscoveryRunInput(references=[words]), Exclusions(), pool_size=5
-    )
+    lookup = await Seeder(catalog, AudioAnalyzer(fetch, decoder, MemoryCache())).lookup(words)
 
-    facts = prepared.facts[words.id]
+    facts = lookup.facts
     assert facts.audio is not None
     assert facts.preview_url == "https://open.spotify.com/track/1"
 
@@ -220,9 +166,7 @@ async def test_reference_without_previews_has_no_audio() -> None:
     analyzer = AudioAnalyzer(FakeFetch({}), FakeDecoder(), MemoryCache())
     words = reference("Low", "Words")
 
-    prepared = await Seeder(catalog, analyzer).prepare(
-        DiscoveryRunInput(references=[words]), Exclusions(), pool_size=5
-    )
+    lookup = await Seeder(catalog, analyzer).lookup(words)
 
-    assert prepared.facts[words.id].audio is None
-    assert prepared.facts[words.id].preview_url is None
+    assert lookup.facts.audio is None
+    assert lookup.facts.preview_url is None

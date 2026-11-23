@@ -9,7 +9,6 @@ from mixhound.services.skills import (
     CONDENSE_SKILL,
     LINK_SEARCH_SKILL,
     ORCHESTRATION_SKILL,
-    PROFILE_SKILL,
     RESEARCH_SKILL,
     InvalidSkillError,
     parse_skill,
@@ -27,12 +26,10 @@ def test_packaged_skills_load_and_follow_the_specification() -> None:
 
     assert {
         RESEARCH_SKILL,
-        PROFILE_SKILL,
         LINK_SEARCH_SKILL,
         ORCHESTRATION_SKILL,
         CONDENSE_SKILL,
     } <= set(catalog.skills)
-    assert f"- {PROFILE_SKILL}: " in catalog.summary()
 
 
 def test_research_instructions_strip_front_matter_and_strategy_section() -> None:

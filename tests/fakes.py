@@ -9,7 +9,6 @@ from mixhound.models.domain import (
     DiscoveryRun,
     DiscoverySession,
     DiscoverySettings,
-    SonicProfile,
 )
 from mixhound.models.research import LinkSearchOutput, ResearchOutput
 from mixhound.services.agentic import AgenticWorkspace
@@ -190,11 +189,6 @@ class FakeAgents:
     async def research(self, state: RunState, call: AgentCall, prompt: str) -> ResearchOutput:
         answer = self._answer(state, call, prompt)
         assert isinstance(answer, ResearchOutput)
-        return answer
-
-    async def profile(self, state: RunState, call: AgentCall, prompt: str) -> SonicProfile:
-        answer = self._answer(state, call, prompt)
-        assert isinstance(answer, SonicProfile)
         return answer
 
     async def find_links(self, state: RunState, call: AgentCall, prompt: str) -> LinkSearchOutput:

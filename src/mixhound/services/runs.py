@@ -11,7 +11,6 @@ from mixhound.models.domain import (
     DiscoveryReference,
     DiscoveryRun,
     DiscoveryRunInput,
-    DiscoverySession,
     DiscoverySettings,
     now_utc,
 )
@@ -32,9 +31,7 @@ FOLLOW_SECONDS = 1.0
 class RunExecutor(Protocol):
     """Runs one run's stages and records on the run how it ended."""
 
-    async def execute(
-        self, state: RunState, session: DiscoverySession, history: RunHistory
-    ) -> dict[str, object]:
+    async def execute(self, state: RunState, history: RunHistory) -> dict[str, object]:
         """Run every stage and return the run's diagnostic."""
         ...
 
@@ -151,7 +148,7 @@ class RunService:
             if run.status not in ACTIVE_STATUSES:
                 raise RunNotActiveError("Run is not active")
             if run_id in self.active:
-                # The pipeline records the cancellation and the job stores it.
+                # The executor records the cancellation and the job stores it.
                 self.cancelled.add(run_id)
                 await self.queue.cancel(run_id)
                 return run
@@ -242,7 +239,7 @@ class RunService:
             run.status = "running"
             await self.runs.save(run)
             self.events.emit(run)
-            session = await require_session(self.sessions, run.session_id)
+            await require_session(self.sessions, run.session_id)
             history = await run_history(self.sessions, self.runs, run)
         except asyncio.CancelledError:
             run.status, run.finished_at = "cancelled", now_utc()
@@ -253,7 +250,7 @@ class RunService:
             run.failure_message = f"{type(error).__name__}: {error}"[:500]
             run.finished_at = now_utc()
             return {}
-        return await self.executor.execute(state, session, history)
+        return await self.executor.execute(state, history)
 
     async def _finish(self, run: DiscoveryRun, diagnostic: dict[str, object]) -> None:
         """Store the diagnostic, then the run; a diagnostic failure does not fail the run."""

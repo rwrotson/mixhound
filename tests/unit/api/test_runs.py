@@ -44,6 +44,7 @@ def test_run_is_created_followed_and_read() -> None:
         ("status", "completed"),
     ]
     assert run.json()["status"] == "completed"
+    assert {"mode", "parallel_strategies"}.isdisjoint(run.json()["input"]["settings"])
     assert progress.status_code == 200
     assert progress.json() is None
 

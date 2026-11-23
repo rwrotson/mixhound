@@ -21,7 +21,7 @@ DEPTH_BUDGETS = {
     "standard": DepthBudget(candidates=60, pool=40, requests=100, searches=15),
     "deep": DepthBudget(candidates=120, pool=80, requests=170, searches=25),
 }
-# Model requests of a helper call: the profile pass and the listening-link search.
+# Model requests allowed for a helper call.
 HELPER_REQUESTS = 25
 # A research may finish with this many times its target noted, mostly by distinct artists.
 FINISH_SHARE = 1.5

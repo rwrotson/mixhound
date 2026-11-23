@@ -1,6 +1,6 @@
 ---
 name: discovery-orchestration
-description: Plan and run a music similarity research in agentic mode — look references up, delegate research strategies, research yourself and check candidates with the server's verification before answering.
+description: Plan and run a music similarity research — look references up, delegate research strategies, research yourself and check candidates with the server's verification before answering.
 ---
 
 # Discovery orchestration

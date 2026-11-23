@@ -14,11 +14,10 @@ _NAME = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 _FRONT_MATTER = re.compile(r"\A---\s*\n(?P<meta>.*?)\n---\s*(?:\n|\Z)(?P<body>.*)\Z", re.DOTALL)
 
 RESEARCH_SKILL = "music-similarity-research"
-PROFILE_SKILL = "sonic-profile"
 LINK_SEARCH_SKILL = "listening-link-search"
 ORCHESTRATION_SKILL = "discovery-orchestration"
 CONDENSE_SKILL = "page-condensing"
-# Read only by parallel strategy runs; cut from the single-pass instructions.
+# Included only in the delegated researcher's instructions.
 STRATEGY_SECTION = "## Strategy runs"
 
 
