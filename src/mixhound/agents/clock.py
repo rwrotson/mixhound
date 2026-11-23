@@ -1,3 +1,4 @@
+import json
 from dataclasses import dataclass
 from decimal import Decimal
 
@@ -13,6 +14,7 @@ from pydantic_ai.messages import ModelResponse
 
 from mixhound.services.agentic import delegated_cost
 from mixhound.services.errors import MixhoundError
+from mixhound.services.preparation import compact_lead
 from mixhound.tools.deps import ToolDeps
 
 # The last tenth of the time is left for the final answer.
@@ -47,18 +49,28 @@ def check_budget(cost: Decimal | None, max_usd: float | None) -> None:
         raise BudgetExceededError(f"Estimated cost {cost:.4f} USD reached the cap {max_usd} USD")
 
 
+def research_cost(ctx: RunContext[ToolDeps]) -> Decimal | None:
+    """Include completed delegates in the orchestrator's spending estimate."""
+    cost = ctx.usage.cost
+    if cost is not None and ctx.deps.workspace is not None:
+        cost += Decimal(str(delegated_cost(ctx.deps.state)))
+    return cost
+
+
 async def _before_request(
     ctx: RunContext[ToolDeps], request_context: ModelRequestContext
 ) -> ModelRequestContext:
     deps = ctx.deps
-    cost = ctx.usage.cost
-    if cost is not None and deps.workspace is not None:
-        # The cap includes completed delegated research.
-        cost += Decimal(str(delegated_cost(deps.state)))
-    check_budget(cost, deps.call.max_usd)
+    check_budget(research_cost(ctx), deps.call.max_usd)
     # Like V1's PostToolUse hook: researching calls see the clock once they have acted.
     if deps.call.notes and any(isinstance(message, ModelResponse) for message in ctx.messages):
         line = clock_line(deps.elapsed(), deps.call.seconds, len(deps.notes))
+        if deps.workspace is not None and deps.room("describe_recording"):
+            targets = deps.workspace.pending_catalog_research(deps.notes.values())
+            if targets:
+                line += "\nPending catalog research quota: " + json.dumps(
+                    [compact_lead(lead) for lead in targets], ensure_ascii=False
+                )
         ctx.enqueue(ClockPart(content=OperatorText(line), source=OperatorSource(), scope="request"))
     return request_context
 

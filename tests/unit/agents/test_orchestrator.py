@@ -76,6 +76,31 @@ async def test_orchestrator_needs_web_search() -> None:
     assert caught.value.code == "search_unavailable"
 
 
+async def test_orchestrator_reminds_about_pending_catalog_research_once() -> None:
+    bedhead = candidate(artist="Bedhead", title="Song")
+    script, seen = respond(
+        tools(("lookup_reference", {"reference_id": str(LOW.id)})),
+        final(),
+        tools(
+            ("describe_recording", {"artist": "Duster", "title": "Song"}),
+            ("record_candidate", {"candidate": bedhead.model_dump(mode="json")}),
+        ),
+        final(),
+    )
+    runner, _ = agents(FunctionModel(script))
+    space, _, _ = workspace()
+
+    answer = await runner.orchestrate(space.state, call(), "Orchestrate.", space)
+
+    assert "Pending catalog research quota:" in seen[1]
+    assert "Duster" in seen[1]
+    assert "Bedhead" in seen[1]
+    assert "Use describe_recording to check the pending catalog quota" in seen[2]
+    assert "Pending catalog research quota:" not in seen[3]
+    assert answer.candidates == [bedhead]
+    assert space.state.metrics.tool_calls["describe_recording"] == 1
+
+
 async def test_orchestrator_reuses_stage_evidence_without_delegating_again() -> None:
     seen_ref = str(uuid4())
     past = candidate(title="Unshown", closest_reference_ids=[seen_ref])

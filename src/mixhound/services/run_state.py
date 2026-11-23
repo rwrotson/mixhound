@@ -138,6 +138,8 @@ class RunState:
     exclusions: Exclusions = NO_EXCLUSIONS
     # Catalog answers by recording key, so a recording checked twice costs one request.
     catalog_answers: dict[str, CatalogRecording | None] = field(default_factory=dict)
+    # Recording lookups made by researchers for the catalog research quota.
+    catalog_research_attempts: set[str] = field(default_factory=set)
     # Pages the agents opened: requested URL to final URL and page text; failures are not kept.
     pages: dict[str, tuple[str, PageText]] = field(default_factory=dict)
     # Artists of the candidate pool, whose paragraphs a shortened page keeps.

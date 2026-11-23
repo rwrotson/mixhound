@@ -1,6 +1,7 @@
 from pydantic_ai import RunContext
 
 from mixhound.services.dossier import describe_recording as describe
+from mixhound.services.identity import recording_key
 from mixhound.services.ports import CatalogUnavailableError
 from mixhound.tools.deps import ToolDeps
 
@@ -20,6 +21,7 @@ async def describe_recording(
     deps = ctx.deps
     if not deps.take("describe_recording"):
         return "describe_recording limit reached for this run."
+    deps.state.catalog_research_attempts.add(recording_key(artist, title, qualifier=version))
     try:
         recording = await deps.toolbox.catalog.candidate(artist, title, version=version)
     except CatalogUnavailableError:

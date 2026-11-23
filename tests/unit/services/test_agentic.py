@@ -60,6 +60,28 @@ async def test_one_reference_cannot_fill_the_whole_pool() -> None:
     assert len(report.leads) == 8
 
 
+@pytest.mark.parametrize(("depth", "quota"), [("quick", 2), ("standard", 3), ("deep", 3)])
+async def test_catalog_research_reserves_recordings_from_distinct_artists(
+    depth: str, quota: int
+) -> None:
+    space, _, _ = workspace(depth=depth)
+    assert not space.pending_catalog_research([])
+    await space.lookup_reference(LOW)
+    space.preparation.pool[:0] = [
+        {"artist": "Artist Only", "title": None},
+        {"artist": "Duster", "title": "Alternate track"},
+    ]
+    delegated = candidate(artist="Bedhead", title="Song")
+    space.delegated["traits"] = ResearchOutput(sonic_profile=PROFILE, candidates=[delegated])
+
+    pending = space.pending_catalog_research([])
+    assert [lead["artist"] for lead in pending] == ["Duster", "Idaho", "Spain"][:quota]
+    assert pending[0]["title"] == "Alternate track"
+
+    recorded = candidate(artist="Duster", title="Alternate track")
+    assert space.pending_catalog_research([recorded]) == pending[1:]
+
+
 async def test_catalog_outage_is_reported_and_skips_later_lookups() -> None:
     space, catalog, _ = workspace(catalog=FakeCatalog(down=True))
 

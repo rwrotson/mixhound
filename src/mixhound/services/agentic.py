@@ -1,6 +1,6 @@
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass, field
 from uuid import UUID
 
@@ -10,18 +10,20 @@ from mixhound.models.research import ResearchCandidate, ResearchOutput
 from mixhound.services.audio import AudioMatcher
 from mixhound.services.budgets import DEPTH_BUDGETS
 from mixhound.services.context import StrategyShare, build_context
-from mixhound.services.evidence import has_sonic_evidence, research_result
+from mixhound.services.evidence import candidate_key, has_sonic_evidence, research_result
 from mixhound.services.exclusions import Exclusions, metadata_key
 from mixhound.services.graph.browse import neighbors
 from mixhound.services.graph.expand import Expansion
 from mixhound.services.graph.feedback import apply_feedback
 from mixhound.services.graph.rank import rank
 from mixhound.services.graph.traits import aggregate_traits, page_traits
+from mixhound.services.identity import canonical_name, normalize, recording_key
 from mixhound.services.ports import CatalogLead, CatalogRecording, CatalogSource
 from mixhound.services.preparation import Preparation, ReferenceFacts, lead_artists
 from mixhound.services.research import ResearchError, ResearchSteps
 from mixhound.services.research_reuse import prior_candidates
 from mixhound.services.run_state import RunState
+from mixhound.services.run_trace import observe
 from mixhound.services.seed import (
     MAX_SEED_REFERENCES,
     LeadPool,
@@ -169,6 +171,7 @@ class AgenticWorkspace:
         self._started: set[str] = set()
         self._lookups = asyncio.Lock()
         self._graph_calls = 0
+        self._catalog_targets: dict[str, dict[str, object]] = {}
         state.ingest_graph_page = self.ingest_page
         state.ingest_graph_recording = self.ingest_recording
         self._restore_references(references)
@@ -193,6 +196,41 @@ class AgenticWorkspace:
     def reference(self, reference_id: str) -> DiscoveryReference | None:
         """A non-neutral reference of the run by its ID."""
         return next((item for item in self.references if str(item.id) == reference_id), None)
+
+    def pending_catalog_research(
+        self, notes: Iterable[ResearchCandidate]
+    ) -> list[dict[str, object]]:
+        """Reserve a small research quota for titled catalog leads from distinct artists."""
+        covered = self.state.catalog_research_attempts | {
+            candidate_key(note) for note in notes if note.researched
+        }
+        covered.update(
+            candidate_key(note)
+            for output in self.delegated.values()
+            for note in output.candidates
+            if note.researched
+        )
+        quota = 2 if self.state.run.input.settings.depth == "quick" else 3
+        artists = {
+            normalize(canonical_name(str(lead["artist"])))
+            for lead in self._catalog_targets.values()
+        }
+        added = []
+        for lead in self.preparation.pool:
+            if len(self._catalog_targets) >= quota:
+                break
+            artist, title = lead.get("artist"), lead.get("title")
+            if not isinstance(artist, str) or not isinstance(title, str) or not normalize(title):
+                continue
+            name = normalize(canonical_name(artist))
+            key = recording_key(artist, title)
+            if name and name not in artists and key not in covered:
+                self._catalog_targets[key] = lead
+                artists.add(name)
+                added.append(lead)
+        if added:
+            observe("research.catalog_targets", quota=quota, added=added)
+        return [lead for key, lead in self._catalog_targets.items() if key not in covered]
 
     def take_graph_call(self) -> bool:
         """Count one attempt against the run's shared graph tool cap."""

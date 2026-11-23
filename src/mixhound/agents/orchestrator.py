@@ -1,6 +1,12 @@
-from pydantic_ai import Agent
+from pydantic_ai import Agent, ModelRetry, RunContext
 
-from mixhound.agents.clock import clock
+from mixhound.agents.clock import (
+    WRAP_SHARE,
+    BudgetExceededError,
+    check_budget,
+    clock,
+    research_cost,
+)
 from mixhound.agents.history import history
 from mixhound.agents.telemetry import telemetry
 from mixhound.models.research import ResearchSummary
@@ -15,7 +21,7 @@ from mixhound.tools.web import fetch_page, search_web
 
 def build_orchestrator() -> Agent[ToolDeps, ResearchSummary]:
     """The discovery orchestrator; model, instructions and limits come with each run."""
-    return Agent(
+    agent = Agent(
         output_type=ResearchSummary,
         deps_type=ToolDeps,
         tools=[
@@ -32,4 +38,27 @@ def build_orchestrator() -> Agent[ToolDeps, ResearchSummary]:
         ],
         capabilities=[history(), clock(), telemetry()],
         name="orchestrator",
+    )
+    agent.output_validator(_review_catalog_quota)
+    return agent
+
+
+def _review_catalog_quota(ctx: RunContext[ToolDeps], output: ResearchSummary) -> ResearchSummary:
+    deps = ctx.deps
+    if (
+        deps.workspace is None
+        or ctx.retry
+        or ctx.usage.requests + 2 > deps.call.requests
+        or deps.elapsed() >= deps.call.seconds * WRAP_SHARE
+        or not deps.room("describe_recording")
+        or not deps.workspace.pending_catalog_research(deps.notes.values())
+    ):
+        return output
+    try:
+        check_budget(research_cost(ctx), deps.call.max_usd)
+    except BudgetExceededError:
+        return output
+    raise ModelRetry(
+        "Use describe_recording to check the pending catalog quota, then finish the summary. "
+        "Keep a note only if a recording fits or is a useful unverified lead."
     )
