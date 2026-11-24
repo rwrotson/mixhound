@@ -2,6 +2,7 @@ import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 
+from mixhound.models.investigation_research import Origin
 from mixhound.models.research import ResearchCandidate
 from mixhound.services.evidence import candidate_key
 from mixhound.services.identity import WantedRecording, recording_key
@@ -35,16 +36,6 @@ DEEP_ROUTES = {
         "path and record concrete next steps as you find them."
     ),
 }
-
-
-@dataclass(frozen=True)
-class Origin:
-    """How a route found a version of a recording."""
-
-    route: str
-    references: tuple[str, ...]
-    url: str | None
-    excerpt: str | None = None
 
 
 @dataclass

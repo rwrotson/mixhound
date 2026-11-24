@@ -25,7 +25,11 @@ def catalog_cover_url(track: DiscoveryTrack, recording: CatalogRecording | None)
     if not track.original_artist or not track.original_title:
         return None
     for relation in recording.entity_facts.relations:
-        if relation.kind != "cover_of" or fold(relation.target.name) != fold(track.original_title):
+        if (
+            relation.kind != "cover_of"
+            or relation.scope != "recording"
+            or fold(relation.target.name) != fold(track.original_title)
+        ):
             continue
         if not relation.target.artist or fold(relation.target.artist) != fold(
             track.original_artist

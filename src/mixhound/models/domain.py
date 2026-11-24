@@ -150,6 +150,9 @@ class DiscoveryTrack(DatedRecord):
     year: int | None = None
     genres: list[str] = Field(default_factory=list)
     version_qualifier: str | None = None
+    artist_ids: list[str] = Field(default_factory=list)
+    artist_credits: list[str] = Field(default_factory=list)
+    missing_conditions: list[str] = Field(default_factory=list)
     original_artist: str | None = None
     original_title: str | None = None
     external_recording_id: str | None = None
@@ -195,6 +198,7 @@ class StrategyMetrics(BaseModel):
     """One delegated strategy's wall time, yield, and spend."""
 
     seconds: float = 0.0
+    found: int = 0
     candidates: int = 0
     cost_usd: float | None = None
     web_searches: int = 0
@@ -202,6 +206,19 @@ class StrategyMetrics(BaseModel):
     new_candidates: int = 0
     new_sources: int = 0
     failed: str | None = None  # Failure code; None when the strategy answered.
+
+
+class RouteVerification(BaseModel):
+    """Verification work and outcomes attributed to a retrieval route."""
+
+    found: int = 0
+    unique: int = 0
+    checked: int = 0
+    rejected: int = 0
+    published: int = 0
+    seconds: float = 0.0
+    cost_usd: float = 0.0
+    reasons: dict[str, int] = Field(default_factory=dict)
 
 
 class RunMetrics(Record):
@@ -239,6 +256,7 @@ class RunMetrics(Record):
     # Delegation metrics and candidates found by two or more researchers.
     strategies: dict[str, StrategyMetrics] = Field(default_factory=dict)
     overlap: int = 0
+    verification_routes: dict[str, RouteVerification] = Field(default_factory=dict)
 
 
 class DiscoveryRunInput(Record):

@@ -1,6 +1,6 @@
 # Discovery search implementation plan
 
-Stage 1 is implemented. Each stage is a separate implementation session and commit handoff. At each handoff, record the checks, results, and any remaining work here. Follow the repository and path-specific agent guides.
+Stages 1 and 2 are implemented. Each stage is a separate implementation session and commit handoff. At each handoff, record the checks, results, and any remaining work here. Follow the repository and path-specific agent guides.
 
 ## Goal and baseline
 
@@ -30,6 +30,15 @@ The current catalog expansion has eight extra lookups and 20 seconds shared acro
 - Start checking after the first retrieval pass. Check up to `desired_count` candidates per batch and take replacements from the pool when candidates are rejected. Reserve the last quarter of time and budget for verification and publication. Apply the existing identity, evidence, and listening checks throughout. Trace found, unique, checked, rejected, and published counts, with failure reasons, time, and cost by route.
 - Derive required, preferred, and excluded traits once per run. For the motivating case require a documented cover by a different performer, female lead vocals, 60–90 BPM, and an electronic arrangement. Enforce exclusions including the compositions already represented by the references, the Deek label, Anika, HTRK covers, male vocals, and pop-style covers. Use the original-song requirement in the request when judging the cover. Verify the exact version, check BPM from scoped evidence or usable audio, and support claims about vocals and arrangement with scoped credits or descriptions. Reject contradictions. Place promising candidates with missing evidence in `unverified_leads` with the missing condition. Rank on dub production, sparsity, mood, preferred era, and similarity to the weighted references.
 - Use graph proximity to choose transitions. Order publishable recordings by musical fit and prefer new artists, releases, and compositions among comparably relevant candidates. Keep `No repeat artists` a hard exclusion when set. Apply per-artist limits using confirmed artist identities across solo and collaboration credits. Cover old investigations, repeat artists, version-aware deduplication, unknown BPM, and replacement after rejection with offline tests.
+
+### Stage 2 handoff
+
+- Deep checkpoints directions, visited queries and pages, versioned source provenance, and branch yield under the investigation. Follow-ups prioritize unexpanded directions and less-covered references. Older artifacts load with empty exploration progress, and `refresh` bypasses saved research and exploration.
+- Deep verifies batches of up to `desired_count` after the first retrieval pass and draws replacements from the pool. Verification and publication have the final quarter of the run's time and model budget reserved. A verification timeout keeps completed batches and saved exploration progress.
+- Publication checks cover attribution, the requested original work, scoped vocal and arrangement evidence, and tempo from a scoped source or a preview with a strong pulse. Leads expose missing requirements in `missing_conditions`, including original-song conditions outside the supported title, performer, and date checks. Ordering uses musical fit and favors distinct artists, releases, and compositions among close scores. Artist limits use confirmed catalog identities and available credits.
+- Run metrics and traces report found, unique, checked, rejected, and published counts by route, with reasons, time, and estimated cost. Offline cases cover recovery on a repeated save, cancellation, timeouts, artist overlap, exact versions, missing BPM, and replacement after rejection.
+- `uv run poe check` passed with 860 offline tests and 95.45% branch-enabled coverage. Ruff, all eight import contracts, and mypy passed.
+- Live model and catalog runs remain for stage 5. The next implementation stage is Deadwax qualification.
 
 ## 3. Catalog transitions in Deadwax
 

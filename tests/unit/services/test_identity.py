@@ -77,3 +77,18 @@ def test_loose_title_match_accepts_surrounding_words() -> None:
     assert not identity_matches("Low", "Words - 2009 Remaster Edition", wanted)
     assert identity_matches(None, "Low - Words", wanted, exact_title=False)
     assert not identity_matches(None, "Low - Words", wanted)
+
+
+def test_recording_keys_preserve_specific_versions_and_normalize_case() -> None:
+    assert recording_key("A", "Song", qualifier="Live") == recording_key(
+        "A", "Song", qualifier="live"
+    )
+    assert (
+        len(
+            {
+                recording_key("A", "Song", qualifier=version)
+                for version in (None, "radio edit", "A Remix", "B Remix", "Japan bonus take")
+            }
+        )
+        == 5
+    )

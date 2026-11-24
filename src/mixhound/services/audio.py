@@ -154,6 +154,8 @@ class AudioMatcher:
         state: RunState,
         result: DiscoveryResearchResult,
         preparation: Preparation | None,
+        *,
+        measure_tempo: bool = False,
     ) -> None:
         """Measure each candidate's clip against the references' clips."""
         if self.audio is None or preparation is None:
@@ -170,12 +172,16 @@ class AudioMatcher:
         ]
         references += marked_audio(state.run.input.feedback)
         observe("audio.references", references=references)
-        if not any(item.polarity == "positive" for item in references):
+        if not measure_tempo and not any(item.polarity == "positive" for item in references):
             return
         audio = self.audio
 
         async def compare(track: DiscoveryTrack) -> None:
             state.check()
+            if measure_tempo:
+                recording = state.recordings.get(track.id)
+                if recording is None or not recording.confirmed:
+                    return
             found, origin = await self._clip_features(audio, state, track)
             observe("candidate.audio", candidate=track.id, features=found, source=origin)
             if found is None:

@@ -231,3 +231,27 @@ async def test_matcher_without_previews_or_analyzer_changes_nothing() -> None:
     await AudioMatcher(analyzer).compare(state, result, None)
 
     assert measured_track.audio_features is None
+
+
+@pytest.mark.parametrize("confirmed", [True, False])
+async def test_matcher_measures_bpm_from_a_confirmed_preview_without_reference_audio(
+    confirmed: bool,
+) -> None:
+    track = DiscoveryTrack(artist="Duster", title="Inside Out")
+    state, _, result = matcher_state(track)
+    state.recordings[track.id] = CatalogRecording(
+        "Duster",
+        "Inside Out",
+        confirmed_by=("musicbrainz",) if confirmed else (),
+        previews=(Preview("itunes", "p", "https://cdn.example/preview.m4a"),),
+    )
+    analyzer = AudioAnalyzer(
+        FakeFetch({"cdn.example/preview.m4a": b"preview"}),
+        FakeDecoder({b"preview": np.ones(4)}),
+        MemoryCache(),
+    )
+    with pytest.MonkeyPatch.context() as patch:
+        measured(patch, sound())
+        await AudioMatcher(analyzer).compare(state, result, Preparation(), measure_tempo=True)
+    assert track.audio_features == (asdict(sound()) if confirmed else None)
+    assert track.audio_similarity is None

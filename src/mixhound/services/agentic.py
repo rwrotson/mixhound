@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from uuid import UUID
 
 from mixhound.memory.context import RunHistory
-from mixhound.models.domain import DiscoveryReference, SonicProfile
+from mixhound.models.domain import DiscoveryReference, DiscoveryTrack, SonicProfile
 from mixhound.models.research import ResearchCandidate, ResearchOutput
 from mixhound.services.audio import AudioMatcher
 from mixhound.services.budgets import DEPTH_BUDGETS
@@ -24,7 +24,7 @@ from mixhound.services.identity import canonical_name, normalize, recording_key
 from mixhound.services.ports import CatalogLead, CatalogProfile, CatalogRecording, CatalogSource
 from mixhound.services.preparation import Preparation, ReferenceFacts, lead_artists
 from mixhound.services.research import DelegateLimits, ResearchError, ResearchSteps
-from mixhound.services.research_reuse import prior_candidates
+from mixhound.services.research_reuse import prior_candidates, reference_keys, reference_yield
 from mixhound.services.run_state import RunState
 from mixhound.services.run_trace import observe
 from mixhound.services.seed import (
@@ -150,6 +150,10 @@ class AgenticWorkspace:
         self.prior = prior_candidates(state.prior_research, state.run, exclusions)
         self.preparation = Preparation()
         references = seed_order(state.run.input)
+        if state.prior_exploration:
+            coverage = reference_yield(state.prior_exploration)
+            keys = reference_keys(state.run)
+            references.sort(key=lambda ref: coverage[keys.get(str(ref.id), "")] / ref.priority)
         positive = [ref for ref in references if ref.polarity == "positive"][:MAX_SEED_REFERENCES]
         self.seed_ids = {ref.id for ref in positive}
         self.deep = state.run.input.settings.depth == "deep"
@@ -174,6 +178,7 @@ class AgenticWorkspace:
         # Strategy answers kept for the server-side merge with the orchestrator's answer.
         self.delegated: dict[str, ResearchOutput] = {}
         self._reports: dict[UUID, ReferenceReport] = {}
+        self.reference_recordings: dict[UUID, CatalogRecording] = {}
         self._described: list[CatalogRecording] = []
         self._started: set[str] = set()
         self._lookups = asyncio.Lock()
@@ -349,6 +354,16 @@ class AgenticWorkspace:
         if self.expansion.reuse(recording):
             self._refresh_pool()
 
+    def update_deep_graph(self, tracks: list[DiscoveryTrack]) -> None:
+        """Refresh graph proximity using all the batch's catalog-confirmed recordings."""
+        updated = [
+            self.expansion.reuse(recording, admit_new=True)
+            for track in tracks
+            if (recording := self.state.recordings.get(track.id)) is not None
+        ]
+        if any(updated):
+            self._refresh_pool()
+
     def finish_observations(self) -> None:
         """Keep confirmed catalog replies collected while researching and verifying."""
         for recording in (*self._described, *self.state.catalog_answers.values()):
@@ -358,6 +373,8 @@ class AgenticWorkspace:
     def _seed_reference(
         self, reference: DiscoveryReference, recording: CatalogRecording | None
     ) -> str | None:
+        if self.deep and recording is not None and recording.confirmed:
+            self.reference_recordings[reference.id] = recording
         snapshot = self.state.investigation_graph
         if snapshot is not None and recording and recording.confirmed and recording.entity_facts:
             snapshot.restore_identity(self.expansion.graph, recording.entity_facts.entity)

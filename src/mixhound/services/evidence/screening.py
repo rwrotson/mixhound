@@ -1,5 +1,6 @@
 from dataclasses import dataclass, field
 from urllib.parse import urlsplit
+from uuid import UUID
 
 from mixhound.models.domain import (
     DiscoveryResearchResult,
@@ -32,6 +33,7 @@ class Rejection:
     title: str
     reason: str
     action: str  # "dropped", "demoted" or "corrected"
+    track_id: UUID | None = None
 
     def as_dict(self) -> dict[str, str]:
         """Return the rejection for the run diagnostic."""
@@ -59,7 +61,7 @@ class _Screen:
         )
         if self.strict:
             raise ResearchEvidenceError(reason)
-        self.rejections.append(Rejection(track.artist, track.title, reason, action))
+        self.rejections.append(Rejection(track.artist, track.title, reason, action, track.id))
 
 
 def _correct(track: DiscoveryTrack, screen: _Screen) -> None:

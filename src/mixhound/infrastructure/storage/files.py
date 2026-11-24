@@ -191,11 +191,17 @@ class FileInvestigationResearch:
 
     async def write(self, investigation_id: UUID, record: InvestigationResearch) -> None:
         """Atomically store the run artifact."""
-        await self.store.run(
-            lambda: self.store.write(
-                self._path(investigation_id, record.run_id), record.model_dump_json()
-            )
-        )
+        path = self._path(investigation_id, record.run_id)
+
+        def write() -> None:
+            try:
+                older = self.store.read(path, InvestigationResearch)
+            except StoredDataError:
+                older = None
+            merged = record.with_progress_from(older) if older is not None else record
+            self.store.write(path, merged.model_dump_json())
+
+        await self.store.run(write)
 
 
 class FileSessions:

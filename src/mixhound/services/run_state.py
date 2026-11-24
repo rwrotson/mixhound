@@ -12,7 +12,7 @@ from mixhound.models.domain import (
     DiscoveryTrack,
     RunMetrics,
 )
-from mixhound.models.investigation_research import InvestigationResearch, ResearchStage
+from mixhound.models.investigation_research import Exploration, InvestigationResearch, ResearchStage
 from mixhound.models.research import ResearchCandidate, ResearchOutput
 from mixhound.models.state import RunProgress
 from mixhound.services.deep_pool import DeepPool
@@ -133,6 +133,11 @@ class RunState:
     investigation_graph: GraphSnapshot | None = None
     observed_graph: Graph | None = None
     prior_research: list[InvestigationResearch] = field(default_factory=list)
+    exploration: Exploration = field(default_factory=Exploration)
+    prior_exploration: list[Exploration] = field(default_factory=list)
+    exploration_hits: dict[str, set[str]] = field(default_factory=dict)
+    checkpoint: Callable[[], Awaitable[None]] | None = None
+    deadline: float | None = None
     research_stages: dict[str, ResearchStage] = field(default_factory=dict)
     draft_notes: dict[str, list[ResearchCandidate]] = field(default_factory=dict)
     checked_research: set[str] = field(default_factory=set)
@@ -304,6 +309,11 @@ class RunState:
             metrics.tool_calls[tool] = metrics.tool_calls.get(tool, 0) + count
         for tool, chars in usage.tool_chars.items():
             metrics.tool_chars[tool] = metrics.tool_chars.get(tool, 0) + chars
+
+    def visit_page(self, route: str | None, url: str, final: str) -> None:
+        """Record the requested and resolved address of an opened exploration page."""
+        if route is not None:
+            self.exploration.pages.update((url, final))
 
     def reused(self, kind: str) -> None:
         """Count reused work without attributing model usage to this run."""

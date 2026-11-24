@@ -18,9 +18,18 @@ from mixhound.models.domain import (
     DiscoveryTrack,
     SonicProfile,
 )
+from mixhound.models.investigation_research import (
+    BranchYield,
+    Exploration,
+    ExplorationLead,
+    InvestigationResearch,
+    Origin,
+    ResearchStage,
+)
 from mixhound.models.research import (
     FoundLink,
     LinkSearchOutput,
+    ResearchCandidate,
     ResearchOutput,
     ResearchPath,
     ResearchSource,
@@ -40,13 +49,15 @@ from mixhound.services.ports import (
     CatalogEntityFacts,
     CatalogEntityType,
     CatalogId,
+    CatalogLead,
     CatalogPage,
     CatalogRecording,
     CatalogRelation,
     CatalogSource,
 )
 from mixhound.services.reading import PageText, parse_page
-from mixhound.services.research import DelegateLimits, ResearchError, ResearchSteps
+from mixhound.services.research import AgentCall, DelegateLimits, ResearchError, ResearchSteps
+from mixhound.services.research_reuse import reference_keys
 from mixhound.services.run_state import STAGE_ORDER, LlmUsage, RunState
 from mixhound.services.run_trace import RunTrace, TraceEvent, trace_scope
 from mixhound.services.seed import Seeder
@@ -880,7 +891,7 @@ async def test_deep_routes_keep_independent_tracklist_discoveries() -> None:
         "tracklists_extension",
     ]
     web, _ = agents.calls[0]
-    assert (web.seconds, web.max_usd, web.requests) == (60, 1.0, 42)
+    assert (web.seconds, web.max_usd, web.requests) == (45, 0.75, 31)
     assert gabi in agents.calls[1][1]
     assert ref_id in agents.calls[1][1]
     assert catalog.calls[0][0] == "deep_covers"
@@ -896,3 +907,382 @@ async def test_deep_routes_keep_independent_tracklist_discoveries() -> None:
         and "Not Alone" in (origin.excerpt or "")
         for origin in origins["Courtesy"]
     )
+
+
+def cover_recording(
+    artist: str, title: str, *, original_year: int | None = 1984, ids: tuple[str, ...] = ()
+) -> CatalogRecording:
+    origin = CatalogSource("musicbrainz", "https://musicbrainz.org/work/original")
+    return CatalogRecording(
+        artist,
+        title,
+        confirmed_by=("musicbrainz",),
+        artist_mbids=ids,
+        entity_facts=CatalogEntityFacts(
+            CatalogEntity(RECORDING, title, artist=artist),
+            (origin,),
+            relations=(
+                CatalogRelation(
+                    "cover_of",
+                    CatalogEntity(
+                        RECORDING,
+                        title.partition(" (")[0],
+                        artist="Original Artist",
+                        year=original_year,
+                    ),
+                    "recording",
+                    (origin,),
+                ),
+            ),
+        ),
+    )
+
+
+async def test_deep_replaces_rejections_and_preserves_versions_and_missing_tempo() -> None:
+    state = run_state(depth="deep", desired_count=2, max_usd=4.0)
+    state.run.input.instructions = (
+        "Find documented electronic covers with female lead vocals, 60\u201390 BPM. "
+        "The original song must be released before 1990. Prefer dub, sparse and eerie."
+    )
+
+    def entry(
+        title: str, version: str | None, text: str, artist: str = "New Performer"
+    ) -> ResearchCandidate:
+        url = f"https://reviews.example/{len(state.pages)}"
+        qualified = f"{title} ({version})" if version else title
+        state.pages[url] = (
+            url,
+            PageText((f"Title: {artist} — {qualified}", f"Description: {text}"), ""),
+        )
+        return candidate(
+            artist=artist,
+            title=title,
+            version_qualifier=version,
+            sources=[ResearchSource(url=url, claim=text, target_type="track")],
+        )
+
+    sound = "Female lead vocals and electronic arrangement, sparse dub with eerie harmonies"
+    fast = entry("Fast", None, f"{sound} at 102 BPM")
+    unknown = entry("Unknown", None, sound, "Unmeasured Performer")
+    studio = entry("Different", None, f"{sound} at 74 BPM")
+    live = entry("Different", "live", f"{sound} at 78 BPM")
+    empty = ResearchOutput(sonic_profile=SonicProfile(), candidates=[])
+    flow, _ = discovery(
+        {
+            "free_web": empty,
+            "tracklists": empty.model_copy(update={"candidates": [fast, unknown, studio, live]}),
+            "credits": empty,
+            "sonic_traits": empty,
+            "tracklists_extension": empty,
+            "listening": LinkSearchOutput(links=[]),
+        }
+    )
+
+    class Catalog(FakeCatalog):
+        async def candidate(
+            self, artist: str, title: str, *, version: str | None = None, isrc: str | None = None
+        ) -> CatalogRecording | None:
+            self.calls.append(("candidate", artist, title, version, isrc))
+            return cover_recording(artist, f"{title} ({version})" if version else title)
+
+    catalog = Catalog()
+    flow.verifier.catalog = catalog
+    saved: list[tuple[int, int]] = []
+
+    async def checkpoint() -> None:
+        saved.append((len(catalog.calls), len(state.exploration.provenance)))
+
+    state.checkpoint = checkpoint
+    diagnostic = await flow.execute(state, HISTORY)
+    assert state.run.status == "completed", diagnostic
+    assert [(item.title, item.version_qualifier) for item in state.run.results] == [
+        ("Different", None),
+        ("Different", "live"),
+    ]
+    assert state.run.results[0].original_artist == "Original Artist"
+    assert state.run.results[0].artist_credits == ["new performer"]
+    assert [item[2] for item in catalog.calls] == ["Fast", "Unknown", "Different", "Different"]
+    assert (2, 4) in saved
+    (lead,) = state.run.unverified_leads
+    assert lead.title == "Unknown"
+    (public_lead,) = RunOut.model_validate(state.run).unverified_leads
+    assert public_lead.missing_conditions == ["Requested BPM range"]
+    metrics = state.metrics.verification_routes["tracklists"]
+    assert (
+        metrics.found,
+        metrics.unique,
+        metrics.checked,
+        metrics.rejected,
+        metrics.published,
+    ) == (
+        4,
+        4,
+        4,
+        2,
+        2,
+    )
+    assert metrics.reasons["Requested BPM range"] == 1
+    assert metrics.reasons["Missing evidence: Requested BPM range"] == 1
+
+
+@pytest.mark.parametrize("repeat_setting", [False, True])
+async def test_deep_checks_confirmed_artist_ids_across_solo_and_collaboration(
+    repeat_setting: bool,
+) -> None:
+    state = run_state(
+        depth="deep",
+        desired_count=1,
+        max_usd=4.0,
+        exclude_previously_proposed_artists=repeat_setting,
+    )
+    state.run.input.instructions = (
+        "Find related recordings." if repeat_setting else "No repeat artists."
+    )
+    previous = DiscoveryTrack(artist="Solo Performer", title="Prior", artist_ids=["same-id"])
+    related = candidate(artist="Other Alias with Guest", title="Duet")
+    new = candidate(artist="Newcomer", title="Fresh")
+    empty = ResearchOutput(sonic_profile=SonicProfile(), candidates=[])
+    for index, item in enumerate((related, new)):
+        url = f"https://reviews.example/{index}"
+        state.pages[url] = url, PageText((), f"{item.artist} — {item.title}, dark and sparse.")
+        item.sources = [ResearchSource(url=url, claim="Dark and sparse", target_type="review")]
+    flow, _ = discovery(
+        {
+            "free_web": empty,
+            "tracklists": empty.model_copy(update={"candidates": [related, new]}),
+            "credits": empty,
+            "sonic_traits": empty,
+            "tracklists_extension": empty,
+            "listening": LinkSearchOutput(links=[]),
+        }
+    )
+    flow.verifier.catalog = FakeCatalog(
+        {
+            (related.artist, related.title): CatalogRecording(
+                related.artist,
+                related.title,
+                confirmed_by=("musicbrainz",),
+                artist_mbids=("same-id",),
+            ),
+        }
+    )
+    diagnostic = await flow.execute(state, RunHistory([], [previous]))
+    assert state.run.status == "completed", diagnostic
+    assert [track.title for track in state.run.results] == ["Fresh"]
+    assert state.metrics.verification_routes["tracklists"].reasons == {
+        "Previously proposed credited performer": 1,
+    }
+
+
+async def test_deep_keeps_completed_batch_when_replacement_times_out() -> None:
+    state = run_state(depth="deep", desired_count=2, max_usd=4.0)
+    good, lead, timed_out = (
+        candidate(title="Good"),
+        candidate(artist="Unsigned", title="Lead"),
+        candidate(artist="Replacement", title="Timed out"),
+    )
+    good.sources = [ResearchSource(url=REVIEW, claim="Sparse", target_type="review")]
+    state.pages[REVIEW] = REVIEW, PageText((), f"{good.artist} — {good.title}, sparse.")
+    empty = ResearchOutput(sonic_profile=SonicProfile(), candidates=[])
+    flow, _ = discovery(
+        {
+            "free_web": empty,
+            "tracklists": empty.model_copy(update={"candidates": [good, lead, timed_out]}),
+            "credits": empty,
+            "sonic_traits": empty,
+            "tracklists_extension": empty,
+            "listening": LinkSearchOutput(links=[]),
+        }
+    )
+
+    class TimeoutCatalog(FakeCatalog):
+        async def candidate(
+            self, artist: str, title: str, *, version: str | None = None, isrc: str | None = None
+        ) -> CatalogRecording | None:
+            if title == "Timed out":
+                raise TimeoutError
+            return await super().candidate(artist, title, version=version, isrc=isrc)
+
+    flow.verifier.catalog = TimeoutCatalog()
+    diagnostic = await flow.execute(state, HISTORY)
+    assert state.run.status == "completed", diagnostic
+    assert state.run.partial
+    assert state.run.failure_code == "timeout"
+    assert [track.title for track in state.run.results] == ["Good"]
+    assert [track.title for track in state.run.unverified_leads] == ["Lead"]
+    assert state.metrics.verification_routes["tracklists"].reasons["Verification timed out"] == 1
+
+
+async def test_deep_followup_prioritizes_unexpanded_branches_and_underrepresented_references() -> (
+    None
+):
+    seen = DiscoveryReference(kind="manual", artist="Known", title="Prior Seed", priority=5)
+    fresh = DiscoveryReference(kind="manual", artist="Overlooked", title="New Seed", priority=2)
+    state = run_state(depth="deep", desired_count=1, max_usd=4.0)
+    state.run.input.references = [seen, fresh]
+    seen_key = reference_keys(state.run)[str(seen.id)]
+    fresh_key = reference_keys(state.run)[str(fresh.id)]
+    old_url = "https://radio.example/old"
+    fresh_url = "https://radio.example/fresh"
+    expanded = ExplorationLead("tracklists", "Already expanded", old_url, seen_key)
+    searched = ExplorationLead("tracklists", "An exhausted search")
+    repeated = ExplorationLead("tracklists", "A new direction from an old page", old_url, seen_key)
+    waiting = ExplorationLead("tracklists", "Find a new curator", fresh_url, fresh_key)
+    state.prior_exploration = [
+        Exploration(
+            leads=[expanded, searched, repeated, waiting],
+            pages={old_url},
+            queries={"an exhausted search"},
+            expanded={expanded},
+            provenance={
+                "recording": {Origin("tracklists", (seen_key,), old_url, "Artist — Track")}
+            },
+            yields={"tracklists": (4, 1)},
+        )
+    ]
+    old = candidate(
+        artist="Saved Candidate",
+        title="Unpublished",
+        closest_reference_ids=[str(seen.id)],
+        researched=False,
+    )
+    empty = ResearchOutput(sonic_profile=SonicProfile(), candidates=[])
+    state.investigation_id = uuid4()
+    state.prior_research = [
+        InvestigationResearch(
+            run_id=uuid4(),
+            intent="older",
+            references={str(seen.id): seen_key},
+            stages=[
+                ResearchStage(
+                    name="tracklists",
+                    complete=False,
+                    output=empty.model_copy(update={"candidates": [old]}),
+                )
+            ],
+        ),
+    ]
+    outcome: dict[str, Outcome] = {
+        "free_web": empty,
+        "tracklists": empty,
+        "credits": ResearchError("timeout"),
+        "sonic_traits": empty,
+        "tracklists_extension": empty,
+    }
+    flow, _ = discovery(outcome)
+
+    class Explorer(FakeAgents):
+        async def research(self, state: RunState, call: AgentCall, prompt: str) -> ResearchOutput:
+            if call.label == "tracklists":
+                state.visit_page(call.deep_route, fresh_url, fresh_url)
+                assert state.deep_pool is not None
+                assert state.deep_pool.next_step(
+                    "tracklists", fresh_url, "Explore the curator's other shows"
+                )
+                staged = candidate(
+                    artist="New Candidate",
+                    title="Unverified",
+                    researched=False,
+                    closest_reference_ids=[str(fresh.id)],
+                    discovery_paths=[
+                        ResearchPath(
+                            strategy="web",
+                            explanation="Shown in the source",
+                            source_url=fresh_url,
+                        ),
+                    ],
+                )
+                state.pages[fresh_url] = fresh_url, PageText((), "New Candidate — Unverified")
+                self.outcomes[call.label] = empty.model_copy(update={"candidates": [staged]})
+            return await super().research(state, call, prompt)
+
+    agents = Explorer(outcome)
+    flow.steps.agents = agents
+    diagnostic = await flow.execute(state, HISTORY)
+    assert state.run.status == "completed", diagnostic
+    assert {track.title for track in state.run.unverified_leads} == {"Unpublished", "Unverified"}
+    prompts = {call.label: prompt for call, prompt in agents.calls}
+    assert expanded.direction not in prompts["tracklists"]
+    assert searched.direction not in prompts["tracklists"]
+    assert prompts["tracklists"].index(waiting.direction) < prompts["tracklists"].index(
+        repeated.direction
+    )
+    assert waiting in state.exploration.expanded
+    assert state.exploration.branch_yields == [BranchYield(waiting, 1, 1)]
+    assert old_url in prompts["tracklists"]
+    assert state.exploration.yields["tracklists"] == (1, 1)
+    assert state.exploration.leads == [
+        ExplorationLead("tracklists", "Explore the curator's other shows", fresh_url, fresh_key)
+    ]
+    assert state.reuse_counts["deep_candidates"] == 1
+    assert state.metrics.verification_routes["credits"].reasons == {"timeout": 1}
+
+
+@pytest.mark.parametrize("fallback", [True, False])
+async def test_deep_catalog_fallback_preserves_lead_when_all_routes_fail(fallback: bool) -> None:
+    state = run_state(depth="deep", max_usd=4.0)
+    reference = DiscoveryReference(kind="manual", artist="Seed", title="Reference")
+    state.run.input.references = [reference]
+    flow, _ = discovery(
+        dict.fromkeys(
+            ("free_web", "tracklists", "credits", "sonic_traits", "sonic_traits_extension"),
+            ResearchError("timeout"),
+        )
+    )
+    if fallback:
+        flow.seeder.catalog = FakeCatalog(
+            {
+                (reference.artist, reference.title): CatalogRecording(
+                    reference.artist,
+                    reference.title,
+                    confirmed_by=("musicbrainz",),
+                    leads=(
+                        CatalogLead(
+                            "lastfm_similar_tracks",
+                            "New Performer",
+                            "New Recording",
+                            "musicbrainz",
+                            "compilation",
+                            "https://example.org/compilation",
+                        ),
+                    ),
+                ),
+            }
+        )
+    diagnostic = await flow.execute(state, HISTORY)
+    if fallback:
+        assert state.run.status == "completed", diagnostic
+        assert state.run.partial
+        assert state.run.failure_code == "no_route_candidates"
+        assert [track.title for track in state.run.unverified_leads] == ["New Recording"]
+        assert state.exploration.provenance
+    else:
+        assert state.run.status == "failed", diagnostic
+        assert state.run.failure_code == "no_route_candidates"
+
+
+async def test_deep_cancellation_keeps_retrieval_checkpoint() -> None:
+    state = run_state(depth="deep", max_usd=4.0)
+    empty = ResearchOutput(sonic_profile=SonicProfile(), candidates=[])
+    flow, _ = discovery(
+        {
+            "free_web": empty,
+            "tracklists": empty.model_copy(
+                update={"candidates": [candidate(title="Already found")]}
+            ),
+            "credits": asyncio.CancelledError(),
+        }
+    )
+    snapshots: list[Exploration] = []
+
+    async def checkpoint() -> None:
+        snapshots.append(state.exploration.model_copy(deep=True))
+
+    state.checkpoint = checkpoint
+    diagnostic = await flow.execute(state, HISTORY)
+    assert state.run.status == "cancelled", diagnostic
+    assert not state.run.results
+    assert not state.run.unverified_leads
+    assert snapshots[-1].provenance == snapshots[-2].provenance
+    assert snapshots[-1].yields["tracklists"] == (1, 0)
+    assert state.metrics.candidates == 0

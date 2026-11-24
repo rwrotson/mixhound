@@ -58,6 +58,8 @@ def test_out_models_hide_only_internal_fields() -> None:
     assert set(DiscoveryTrack.model_fields) - set(ResultTrackOut.model_fields) == {
         "version",
         "audio_features",
+        "artist_ids",
+        "artist_credits",
     }
     assert set(ResultTrackOut.model_fields) <= set(DiscoveryTrack.model_fields)
 

@@ -3,6 +3,7 @@ from urllib.parse import urlsplit
 from pydantic_ai import RunContext
 from pydantic_ai.framing import register_tag, wrap
 
+from mixhound.services.identity import normalize
 from mixhound.services.ports import FetchError, SearchUnavailableError
 from mixhound.services.reading import focused_text, read_page
 from mixhound.services.run_trace import observe
@@ -34,10 +35,14 @@ async def search_web(ctx: RunContext[ToolDeps], query: str) -> str:
         return _limit_reached("search_web")
     deps.report()
     query = query.strip()[:MAX_QUERY]
+    query_key = normalize(query) if deps.call.deep_route else ""
     try:
         hits = await search.search(query)
     except SearchUnavailableError as error:
         return f"Web search failed: {error}"
+    if query_key:
+        deps.state.exploration.queries.add(query_key)
+        deps.state.exploration_hits.setdefault(query_key, set()).update(hit.url for hit in hits)
     if not hits:
         return "No results."
     listing = "\n".join(
@@ -84,6 +89,7 @@ async def fetch_page(ctx: RunContext[ToolDeps], url: str, focus: list[str] | Non
             return f"Could not open {url}: {error.code}{status}."
         deps.state.pages[url] = cached
     final_url, page = cached
+    deps.state.visit_page(deps.call.deep_route, url, final_url)
     names = _focus_names(deps, focus)
     observe("web.page", url=url, final_url=final_url, page=page, focus=names)
     text = focused_text(page, names)

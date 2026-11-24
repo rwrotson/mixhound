@@ -1,8 +1,9 @@
+from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass
 
 from mixhound.models.domain import DiscoveryRun
-from mixhound.models.investigation_research import InvestigationResearch
+from mixhound.models.investigation_research import Exploration, InvestigationResearch
 from mixhound.models.research import ResearchCandidate
 from mixhound.services.cache import fingerprint
 from mixhound.services.evidence import candidate_key, candidate_track, exclusion_reason
@@ -20,6 +21,18 @@ def reference_keys(run: DiscoveryRun) -> dict[str, str]:
         for ref in run.input.references
         if ref.polarity == "positive"
     }
+
+
+def reference_yield(records: Sequence[Exploration]) -> Counter[str]:
+    """Count distinct recordings found for each stable reference identity."""
+    observations = {
+        (reference, key)
+        for record in records
+        for key, origins in record.provenance.items()
+        for origin in origins
+        for reference in origin.references
+    }
+    return Counter(reference for reference, _ in observations)
 
 
 def research_intent(run: DiscoveryRun) -> str:

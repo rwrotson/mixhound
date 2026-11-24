@@ -1,4 +1,5 @@
 from collections.abc import Sequence
+from dataclasses import replace
 from uuid import uuid4
 
 import pytest
@@ -208,3 +209,16 @@ async def test_helper_calls_and_short_pages_are_not_condensed(threshold: int, no
 
     assert "Title: Festival" in text
     assert condenser.texts == []
+
+
+async def test_deep_records_normalized_queries_and_both_page_addresses() -> None:
+    request = "https://low.example/single"
+    final = "https://low.example/words"
+    deps = tool_deps(search=FakeSearch(HITS), agent_call=replace(call(), deep_route="free_web"))
+    deps.state.pages[request] = final, PageText((), "Low — Words")
+    await search_web(context(deps), "  LOW — Words ")
+    await search_web(context(deps), " ")
+    await fetch_page(context(deps), request)
+    assert deps.state.exploration.queries == {"low words"}
+    assert deps.state.exploration_hits == {"low words": {hit.url for hit in HITS}}
+    assert deps.state.exploration.pages == {request, final}

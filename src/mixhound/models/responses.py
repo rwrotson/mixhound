@@ -4,7 +4,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from mixhound.models.domain import Polarity, SonicProfile, StrategyMetrics
+from mixhound.models.domain import Polarity, RouteVerification, SonicProfile, StrategyMetrics
 
 type Effort = Literal["low", "medium", "high", "xhigh", "max", "ultra"]
 
@@ -148,6 +148,7 @@ class ResultTrackOut(ApiOut):
     researched: bool
     similarities: list[str]
     differences: list[str]
+    missing_conditions: list[str] = Field(default_factory=list)
     closest_reference_ids: list[UUID]
     sources: list[SourceOut]
     listening_links: list[ListeningLinkOut]
@@ -223,6 +224,7 @@ class RunMetricsOut(ApiOut):
     tool_chars: dict[str, int]
     strategies: dict[str, StrategyMetrics]
     overlap: int
+    verification_routes: dict[str, RouteVerification] = Field(default_factory=dict)
 
 
 class RunOut(ApiOut):

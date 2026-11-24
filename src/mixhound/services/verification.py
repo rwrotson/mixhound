@@ -1,5 +1,6 @@
 import logging
 from collections.abc import Iterable
+from dataclasses import replace
 from urllib.parse import urlsplit
 
 from pydantic import TypeAdapter, ValidationError
@@ -20,9 +21,17 @@ from mixhound.services.cache import (
     typed_codec,
 )
 from mixhound.services.evidence.covers import COVER_QUOTE_LIMIT, cover_quote, needs_cover_evidence
+from mixhound.services.evidence.credits import credit_names
 from mixhound.services.evidence.verdicts import MIN_VERIFIED_SCORE
 from mixhound.services.exclusions import metadata_key
-from mixhound.services.identity import identity_matches, recording_key
+from mixhound.services.identity import (
+    contains_words,
+    fold,
+    identity_matches,
+    recording_key,
+    recording_title_and_version,
+    version_tokens,
+)
 from mixhound.services.links import choose_preferred
 from mixhound.services.listening import (
     missing_links,
@@ -31,7 +40,7 @@ from mixhound.services.listening import (
     supported_link,
     wanted,
 )
-from mixhound.services.pages import GONE_STATUSES, PageInspector
+from mixhound.services.pages import GONE_STATUSES, PageInspector, page_text_matches
 from mixhound.services.ports import (
     Cache,
     CatalogRecording,
@@ -39,7 +48,7 @@ from mixhound.services.ports import (
     FetchError,
     TrackCatalog,
 )
-from mixhound.services.reading import read_page
+from mixhound.services.reading import PageText, read_page
 from mixhound.services.run_state import RunState, alternates, bounded
 from mixhound.services.run_trace import observe
 from mixhound.services.urls import host_matches
@@ -166,6 +175,89 @@ def _add_catalog_links(state: RunState, track: DiscoveryTrack, recording: Catalo
         state.trust(track, link.url)
 
 
+def _exact_catalog_match(track: DiscoveryTrack, recording: CatalogRecording) -> bool:
+    _, version = recording_title_and_version(track.title, track.version_qualifier)
+    identity = wanted(track)
+    if version and not contains_words(fold(recording.title), fold(version)):
+        return False
+    if identity_matches(recording.artist, recording.title, identity):
+        return True
+    if version is None:
+        return False
+    base = fold(recording.title).removesuffix(f" {fold(version)}")
+    return identity_matches(recording.artist, base, replace(identity, version=None))
+
+
+def _add_deep_credits(track: DiscoveryTrack, recording: CatalogRecording) -> None:
+    track.artist_ids = list(recording.artist_mbids)
+    track.artist_credits = sorted(credit_names(recording.artist))
+    facts = recording.entity_facts
+    if facts is None:
+        return
+    performers = [
+        relation.target
+        for relation in facts.relations
+        if relation.kind in {"performer", "artist", "credited_artist"}
+        and relation.scope == "recording"
+        and relation.sources
+        and relation.target.kind == "artist"
+    ]
+    track.artist_credits.extend(entity.name for entity in performers)
+    track.artist_ids = list(
+        dict.fromkeys(
+            (
+                *track.artist_ids,
+                *(
+                    item.value
+                    for entity in performers
+                    for item in entity.ids
+                    if item.namespace == "musicbrainz_artist"
+                ),
+            )
+        )
+    )
+    originals = {
+        (relation.target.artist, relation.target.name)
+        for relation in facts.relations
+        if relation.kind == "cover_of"
+        and relation.scope == "recording"
+        and relation.target.artist
+        and any(
+            source.name in {"musicbrainz", "secondhandsongs"} and source.url
+            for source in relation.sources
+        )
+    }
+    if len(originals) == 1:
+        original_artist, original_title = next(iter(originals))
+        track.original_artist = original_artist
+        track.original_title = original_title
+
+
+def _recording_passages(track: DiscoveryTrack, page: PageText, *, title_scope: bool) -> list[str]:
+    identity = wanted(track)
+    # Cover describes the relationship to a composition and can appear on the page
+    # even when the exact recording is credited without a cover marker.
+    identity = replace(identity, version=f"{identity.version or ''} cover".strip())
+    title_match = title_scope and any(
+        line.startswith("Title: ") and page_text_matches(line, identity, exact_version=True)
+        for line in page.header
+    )
+    markers = version_tokens(*recording_title_and_version(track.title, track.version_qualifier))
+    return [
+        part
+        for part in (*page.header, *page.body.split("\n\n"))
+        if part
+        and (
+            page_text_matches(part, identity, exact_version=True)
+            or (
+                title_match
+                and part.startswith(("Description: ", "description: "))
+                and version_tokens(part) - {"cover"} <= markers
+            )
+        )
+    ]
+
+
 class ResultVerifier:
     """Server-side confirmation of results: catalogs, source pages and listening links."""
 
@@ -202,13 +294,24 @@ class ResultVerifier:
                     return
                 state.catalog_answers[key] = found
             observe("candidate.catalog", candidate=track.id, key=key, recording=found)
-            if found is None:
-                return
-            state.recordings[track.id] = found
-            if found.confirmed:
-                _add_catalog_recording(state, track, found)
+            if found is not None:
+                self._accept_recording(state, track, found)
 
         await bounded(result.results + result.unverified_leads, confirm)
+
+    @staticmethod
+    def _accept_recording(
+        state: RunState, track: DiscoveryTrack, recording: CatalogRecording
+    ) -> None:
+        deep = state.deadline is not None
+        if deep and not _exact_catalog_match(track, recording):
+            return
+        state.recordings[track.id] = recording
+        if not recording.confirmed:
+            return
+        _add_catalog_recording(state, track, recording)
+        if deep:
+            _add_deep_credits(track, recording)
 
     async def resolve_links(
         self, state: RunState, tracks: list[DiscoveryTrack]
@@ -264,6 +367,31 @@ class ResultVerifier:
 
         await bounded(result.results + result.unverified_leads, confirm)
 
+    async def scoped_excerpts(self, state: RunState, track: DiscoveryTrack) -> list[str]:
+        """Read source passages attributable to the candidate's exact recording."""
+        excerpts: list[str] = []
+        for source in sorted(track.sources, key=lambda item: _SOURCE_ORDER[item.target_type])[
+            :MAX_SOURCES_CHECKED
+        ]:
+            state.check()
+            if source.target_type == "artist":
+                continue
+            entry = state.pages.get(source.url)
+            if entry is None and self.pages is not None:
+                try:
+                    entry = await read_page(self.pages.fetch, source.url, self.cache)
+                except FetchError, OSError, ValueError:
+                    continue
+                state.pages[source.url] = entry
+            if entry is None:
+                continue
+            parts = _recording_passages(track, entry[1], title_scope=source.target_type == "track")
+            if parts:
+                source.reachable = source.matches_recording = True
+                state.trust(track, entry[0])
+                excerpts.extend(parts)
+        return excerpts
+
     async def cover_excerpt(self, state: RunState, track: DiscoveryTrack) -> CoverQuote | None:
         """Find one cited cover excerpt in the observed or freshly fetched source."""
         for source in track.sources[:MAX_SOURCES_CHECKED]:
@@ -277,7 +405,19 @@ class ResultVerifier:
                     entry = await read_page(self.pages.fetch, source.url, self.cache)
                 except FetchError, OSError, ValueError:
                     continue
-            if entry is not None and (checked := cover_quote(track, entry[0], quote, entry[1])):
+            if (
+                entry is not None
+                and (checked := cover_quote(track, entry[0], quote, entry[1]))
+                and (
+                    state.deadline is None
+                    or any(
+                        contains_words(fold(part), fold(quote))
+                        for part in _recording_passages(
+                            track, entry[1], title_scope=source.target_type == "track"
+                        )
+                    )
+                )
+            ):
                 return checked
         return None
 

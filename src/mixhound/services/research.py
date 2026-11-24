@@ -27,7 +27,7 @@ from mixhound.services.evidence import noted_output
 from mixhound.services.evidence.covers import catalog_cover_url, needs_cover_evidence
 from mixhound.services.evidence.verdicts import publication_gap
 from mixhound.services.listening import followup_prompt, missing_links, proposed_links
-from mixhound.services.run_state import RunState
+from mixhound.services.run_state import RESEARCH_HELPER_LABELS, RunState
 from mixhound.services.run_trace import observe, observe_candidate
 from mixhound.services.salvage import NOTES_SOURCE
 from mixhound.services.skills import LINK_SEARCH_SKILL, ORCHESTRATION_SKILL, SkillCatalog
@@ -142,12 +142,30 @@ class ResearchAgents(Protocol):
         ...
 
 
-def _cover_time_left(state: RunState) -> float:
-    settings = state.run.input.settings
-    if (state.metrics.cost_usd or 0) >= settings.max_usd:
+def _helper_requests(state: RunState) -> int:
+    if state.deadline is None:
+        return HELPER_REQUESTS
+    used = sum(
+        usage.turns for label, usage in state.usage.items() if label in RESEARCH_HELPER_LABELS
+    )
+    return max(0, DEPTH_BUDGETS["deep"].requests // 4 - used)
+
+
+def _helper_time_left(state: RunState, cap: float) -> float:
+    if _helper_requests(state) <= 0 or _remaining_usd(state) <= 0:
         return 0
-    elapsed = time.monotonic() - (state.research_started or time.monotonic())
-    return max(0, min(20, settings.minutes * 60 - elapsed))
+    settings = state.run.input.settings
+    now = time.monotonic()
+    deadline = state.deadline or ((state.research_started or now) + settings.minutes * 60)
+    return max(0, min(cap, deadline - now))
+
+
+def _remaining_usd(state: RunState) -> float:
+    return state.run.input.settings.max_usd - (state.metrics.cost_usd or 0)
+
+
+def _cover_time_left(state: RunState) -> float:
+    return _helper_time_left(state, 20)
 
 
 def _partial(state: RunState, error: ResearchError) -> ResearchOutput | None:
@@ -370,14 +388,22 @@ class ResearchSteps:
         if not missing:
             return
         settings = state.run.input.settings
+        seconds: float = HELPER_SECONDS
+        spending = FOLLOWUP_MAX_USD
+        if state.deadline is not None:
+            seconds = _helper_time_left(state, seconds)
+            spending = min(spending, _remaining_usd(state))
+            if not seconds:
+                return
         call = AgentCall(
             "listening",
-            HELPER_SECONDS,
+            seconds,
             self.skills.get(LINK_SEARCH_SKILL).instructions(),
             settings.helper_model or settings.model,
             settings.helper_reasoning_effort,
-            FOLLOWUP_MAX_USD,
+            spending,
             helper=True,
+            requests=min(HELPER_REQUESTS, _helper_requests(state)),
         )
         try:
             found = await self.agents.find_links(state, call, followup_prompt(missing))

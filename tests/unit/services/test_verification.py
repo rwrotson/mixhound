@@ -1,3 +1,4 @@
+from typing import Literal
 from uuid import uuid4
 
 import pytest
@@ -439,3 +440,67 @@ async def test_resolve_links_stops_when_the_catalog_is_down() -> None:
     assert run.catalog_down
     assert catalog.urls == [SPOTIFY]
     assert remaining == [second]
+
+
+async def test_deep_verification_uses_catalog_and_evidence_from_the_exact_version() -> None:
+    studio = "https://example.org/studio"
+    live = "https://example.org/live"
+    artist_page = "https://example.org/artist"
+    run = state()
+    run.deadline = 100.0
+    sources: list[tuple[str, Literal["track", "artist"]]] = [
+        (studio, "track"),
+        (live, "track"),
+        (artist_page, "artist"),
+    ]
+    track = DiscoveryTrack(
+        artist="Low",
+        title="Words",
+        version_qualifier="live",
+        original_artist="Original",
+        original_title="Words",
+        sources=[
+            DiscoverySource(
+                url=url,
+                source_type="review",
+                target_type=target,
+                claim="Tempo",
+                cover_quote="a cover of the song by Original",
+            )
+            for url, target in sources
+        ],
+    )
+    wrong = CatalogRecording("Low", "Words", confirmed_by=("musicbrainz",), mbid="studio")
+    check, fetch, _ = verifier(
+        FakeCatalog({("Low", "Words"): wrong}),
+        {
+            "example.org/studio": b"<title>Low - Words</title><p>Low - Words at 100 BPM.</p>",
+            "example.org/live": (
+                b"<title>Low - Words (live)</title>"
+                b"<p>Low - Words (live) at 74 BPM is a cover of the song by Original.</p>"
+            ),
+        },
+    )
+    await check.confirm_catalog(run, DiscoveryResearchResult(results=[track]))
+    assert track.id not in run.recordings
+    assert not run.confirmed
+    scoped = await check.scoped_excerpts(run, track)
+    assert "Low - Words (live) at 74 BPM is a cover of the song by Original." in scoped
+    assert all("100 BPM" not in excerpt for excerpt in scoped)
+    assert artist_page not in {url for url, _ in fetch.requests}
+    assert track.id in run.confirmed
+    cover = await check.cover_excerpt(run, track)
+    assert cover is not None
+    assert cover.source_url == live
+
+
+async def test_deep_catalog_accepts_named_version_when_the_suffix_matches() -> None:
+    run = state()
+    run.deadline = 100.0
+    track = DiscoveryTrack(artist="Low", title="Words", version_qualifier="Session 3")
+    exact = CatalogRecording(
+        "Low", "Words (Session 3)", confirmed_by=("musicbrainz",), mbid="session"
+    )
+    check, _, _ = verifier(FakeCatalog({("Low", "Words"): exact}))
+    await check.confirm_catalog(run, DiscoveryResearchResult(results=[track]))
+    assert track.external_recording_id == "mbid:session"

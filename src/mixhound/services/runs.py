@@ -309,6 +309,7 @@ class RunService:
             history = await run_history(self.sessions, self.runs, run)
             state.investigation_id = session.investigation_id
             await self._load_research(state, history)
+            state.checkpoint = lambda: self._save_research(state)
             if self.graphs is not None and state.investigation_id is not None:
                 try:
                     state.investigation_graph = await self.graphs.load(
@@ -341,14 +342,26 @@ class RunService:
             return
         prior = sorted(history.runs, key=lambda item: item.created_at, reverse=True)
         current = set(reference_keys(state.run).values())
-        ids = [
-            run.id
+        deep = state.run.input.settings.depth == "deep"
+        references = {
+            run.id: reference_keys(run)
             for run in prior
             if history.investigations.get(run.session_id) == project
-            and current.intersection(reference_keys(run).values())
-        ]
+        }
+        matching = {
+            run_id for run_id, keys in references.items() if current.intersection(keys.values())
+        }
+        ids = [run_id for run_id in references if deep or run_id in matching]
         try:
-            state.prior_research = await self.research.read(project, ids)
+            records = await self.research.read(project, ids)
+            # Rebuild reference keys from the immutable inputs after identity rules change.
+            state.prior_research = [
+                record.model_copy(update={"references": references[record.run_id]})
+                for record in records
+                if record.run_id in matching
+            ]
+            if deep:
+                state.prior_exploration = [record.exploration for record in records]
         except Exception:
             log.exception("investigation_research_read_failed run=%s", state.run.id)
 
@@ -364,7 +377,7 @@ class RunService:
                     complete=False,
                     output=ResearchOutput(sonic_profile=SonicProfile(), candidates=notes),
                 )
-        if not stages:
+        if not stages and state.run.input.settings.depth != "deep":
             return
         run = state.run
         record = InvestigationResearch(
@@ -373,6 +386,7 @@ class RunService:
             references=reference_keys(run),
             stages=list(stages.values()),
             verified=state.checked_research | {metadata_key(track) for track in run.results},
+            exploration=state.exploration,
         )
         try:
             await self.research.write(project, record)

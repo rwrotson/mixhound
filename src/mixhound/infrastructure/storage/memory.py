@@ -68,7 +68,10 @@ class MemoryInvestigationResearch:
 
     async def write(self, investigation_id: UUID, record: InvestigationResearch) -> None:
         """Store a detached stage record."""
-        self.records[investigation_id, record.run_id] = record.model_copy(deep=True)
+        key = investigation_id, record.run_id
+        if older := self.records.get(key):
+            record = record.with_progress_from(older)
+        self.records[key] = record.model_copy(deep=True)
 
 
 class MemorySessions:

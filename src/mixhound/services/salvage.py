@@ -111,6 +111,7 @@ def salvaged_output(
         lead = _Lead(
             name,
             track,
+            version=_text(item.get("version")),
             reference_id=_text(item.get("reference_id")),
             via=_text(item.get("via")),
             url=url if isinstance(url, str) and url.startswith("http") else None,

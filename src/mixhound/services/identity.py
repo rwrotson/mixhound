@@ -3,7 +3,8 @@ import unicodedata
 from dataclasses import dataclass
 
 _VERSION = re.compile(
-    r"\b(live|demo|remix|remaster(?:ed)?|cover|alternate|alt\.? take|reissue)\b",
+    r"\b(live|demo|remix|remaster(?:ed)?|cover|alternate|alt\.? take|reissue|radio edit|"
+    r"(?:acoustic|instrumental|extended) (?:version|mix|take))\b",
     re.IGNORECASE,
 )
 _SPACE = re.compile(r"\s+")
@@ -201,7 +202,13 @@ def recording_key(
     """Return a key that identifies a recording across sources."""
     if external_recording_id:
         return f"external:{external_recording_id.strip().casefold()}"
-    versions = sorted(set(_VERSION.findall(f"{title} {qualifier or ''}")))
+    versions = {match.casefold() for match in _VERSION.findall(f"{title} {qualifier or ''}")}
+    if qualifier and (specific := normalize(qualifier)) and specific not in versions:
+        versions.add(specific)
     return "metadata:" + "|".join(
-        (normalize(canonical_name(artist)), normalize(canonical_name(title)), ",".join(versions)),
+        (
+            normalize(canonical_name(artist)),
+            normalize(canonical_name(title)),
+            ",".join(sorted(versions)),
+        ),
     )

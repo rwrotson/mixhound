@@ -3,10 +3,12 @@ import json
 import logging
 from collections.abc import Coroutine
 from typing import Literal
+from uuid import UUID
 
 from mixhound.memory.context import RunHistory
 from mixhound.models.domain import (
     DiscoveryResearchResult,
+    DiscoveryTrack,
     SonicProfile,
     now_utc,
 )
@@ -17,6 +19,7 @@ from mixhound.services.audio import AudioMatcher
 from mixhound.services.budgets import DEPTH_BUDGETS
 from mixhound.services.context import build_context, exclusions_from_history, research_target
 from mixhound.services.deep_search import DeepSearch
+from mixhound.services.deep_verification import DeepVerification
 from mixhound.services.evidence import (
     Rejection,
     ResearchEvidenceError,
@@ -29,10 +32,11 @@ from mixhound.services.evidence import (
     trim_to_target,
 )
 from mixhound.services.evidence.excerpts import sonic_excerpt_report
+from mixhound.services.evidence.requirements import Requirements
 from mixhound.services.exclusions import Exclusions
 from mixhound.services.listening import missing_links
 from mixhound.services.research import ResearchError, ResearchSteps
-from mixhound.services.run_state import RESEARCH_STAGE, RunCancelledError, RunState
+from mixhound.services.run_state import RESEARCH_STAGE, RunCancelledError, RunState, bounded
 from mixhound.services.run_trace import observe
 from mixhound.services.salvage import SALVAGE_SOURCE, partial_message, salvaged_output
 from mixhound.services.seed import Seeder
@@ -94,19 +98,38 @@ class DiscoveryExecutor:
             # The workspace's pool grows as the orchestrator looks references up.
             state.pool = workspace.preparation.pool
         try:
-            with state.enter("context"):
-                prompt, exclusions = build_context(run, history)
-            with state.enter(RESEARCH_STAGE):
-                output = await _salvaging(
-                    state,
-                    DeepSearch(workspace).run()
-                    if workspace.deep
-                    else self._orchestrate(state, prompt + ORCHESTRATION_NOTE, workspace),
-                )
-            await self._finalize(state, output, workspace, exclusions)
+            if workspace.deep:
+                await self._deep(state, workspace, history)
+            else:
+                with state.enter("context"):
+                    prompt, exclusions = build_context(run, history)
+                with state.enter(RESEARCH_STAGE):
+                    output = await _salvaging(
+                        state, self._orchestrate(state, prompt + ORCHESTRATION_NOTE, workspace)
+                    )
+                await self._finalize(state, output, workspace, exclusions)
         finally:
             if state.investigation_id is not None:
                 workspace.finish_observations()
+
+    async def _deep(
+        self, state: RunState, workspace: AgenticWorkspace, history: RunHistory
+    ) -> None:
+        search = DeepSearch(workspace)
+        with state.enter(RESEARCH_STAGE):
+            await search.first_pass()
+        requirements = Requirements.from_input(
+            state.run.input, workspace.reference_recordings.values()
+        )
+        observe("deep.requirements", requirements=requirements)
+        checks = DeepVerification(state, search, history, requirements)
+        try:
+            await checks.first_batch(self._verify)
+            with state.enter(RESEARCH_STAGE):
+                await search.extend(checks.seconds, checks.cost)
+            await checks.finish(self._verify)
+        finally:
+            checks.record_outcomes()
 
     async def _orchestrate(
         self, state: RunState, prompt: str, workspace: AgenticWorkspace
@@ -159,7 +182,9 @@ class DiscoveryExecutor:
                 if reason is None:
                     kept.append(track)
                 else:
-                    state.rejections.append(Rejection(track.artist, track.title, reason, "dropped"))
+                    state.rejections.append(
+                        Rejection(track.artist, track.title, reason, "dropped", track.id)
+                    )
             tracks[:] = kept
 
     async def _verify(
@@ -168,8 +193,9 @@ class DiscoveryExecutor:
         result: DiscoveryResearchResult,
         workspace: AgenticWorkspace,
         exclusions: Exclusions,
-    ) -> None:
-        """Check identity and audio before selecting candidates for final verification."""
+        requirements: Requirements | None = None,
+    ) -> tuple[set[UUID], set[UUID]]:
+        """Check identity, source, audio and listening evidence for a batch."""
         run_input = state.run.input
         with state.enter("evidence"):
             state.rejections += screen_research_result(result, run_input, exclusions)
@@ -180,17 +206,17 @@ class DiscoveryExecutor:
             await self.verifier.confirm_catalog(state, result)
             state.rejections += screen_research_result(result, run_input, exclusions)
             self._screen_history(state, result)
-        with state.enter("audio"):
-            await workspace.complete()
-            await self.audio_matcher.compare(state, result, workspace.preparation)
-            budget = DEPTH_BUDGETS[run_input.settings.depth]
-            state.rejections += trim_to_target(
-                result,
-                research_target(run_input.settings.desired_count, budget.candidates),
-                self.scoring,
-            )
+        await self._measure(state, result, workspace, requirements)
+        excerpts: dict[UUID, list[str]] = {}
         with state.enter("independent_verification"):
-            await self.verifier.confirm_sources(state, result)
+            if requirements is None:
+                await self.verifier.confirm_sources(state, result)
+            else:
+
+                async def read(track: DiscoveryTrack) -> None:
+                    excerpts[track.id] = await self.verifier.scoped_excerpts(state, track)
+
+                await bounded(result.results + result.unverified_leads, read)
         with state.enter("link_search"):
             promote_album_sources(result)
             if run_input.refresh:
@@ -204,6 +230,8 @@ class DiscoveryExecutor:
             await self.verifier.confirm_links(state, result)
         with state.enter("publish"):
             tracks = result.results + result.unverified_leads
+            if requirements is not None:
+                workspace.update_deep_graph(tracks)
             web_only = score_tracks(
                 tracks,
                 workspace.expansion.graph,
@@ -212,12 +240,67 @@ class DiscoveryExecutor:
                 self.scoring,
             )
             covers = await self.steps.confirm_covers(state, tracks)
-            rejections = publish_result(
-                result, run_input, state.confirmed, exclusions, covers=covers
-            )
-            state.rejections += rejections
-            observe("candidate.publication", result=result, rejections=rejections)
-            state.web_discoveries = sum(track.id in web_only for track in result.results)
+            if requirements is None:
+                rejections = publish_result(
+                    result, run_input, state.confirmed, exclusions, covers=covers
+                )
+                state.rejections += rejections
+                observe("candidate.publication", result=result, rejections=rejections)
+                state.web_discoveries = sum(track.id in web_only for track in result.results)
+            else:
+                self._apply_requirements(state, result, requirements, covers, excerpts)
+        return covers, web_only
+
+    async def _measure(
+        self,
+        state: RunState,
+        result: DiscoveryResearchResult,
+        workspace: AgenticWorkspace,
+        requirements: Requirements | None,
+    ) -> None:
+        run_input = state.run.input
+        with state.enter("audio"):
+            await workspace.complete()
+            if requirements is not None and requirements.bpm is not None:
+                await self.audio_matcher.compare(
+                    state, result, workspace.preparation, measure_tempo=True
+                )
+            else:
+                await self.audio_matcher.compare(state, result, workspace.preparation)
+            if requirements is None:
+                budget = DEPTH_BUDGETS[run_input.settings.depth]
+                state.rejections += trim_to_target(
+                    result,
+                    research_target(run_input.settings.desired_count, budget.candidates),
+                    self.scoring,
+                )
+
+    @staticmethod
+    def _apply_requirements(
+        state: RunState,
+        result: DiscoveryResearchResult,
+        requirements: Requirements,
+        covers: set[UUID],
+        excerpts: dict[UUID, list[str]],
+    ) -> None:
+        for tracks in (result.results, result.unverified_leads):
+            kept = []
+            for track in tracks:
+                recording = state.recordings.get(track.id)
+                reason = requirements.evaluate(
+                    track,
+                    recording if recording is not None and recording.confirmed else None,
+                    excerpts.get(track.id, []),
+                    cover_confirmed=track.id in covers,
+                )
+                if reason:
+                    observe("candidate.requirements", candidate=track.id, reason=reason)
+                    state.rejections.append(
+                        Rejection(track.artist, track.title, reason, "dropped", track.id)
+                    )
+                else:
+                    kept.append(track)
+            tracks[:] = kept
 
 
 async def _salvaging(
