@@ -1,6 +1,6 @@
 # Discovery search implementation plan
 
-Stages 1 and 2 are implemented. Each stage is a separate implementation session and commit handoff. At each handoff, record the checks, results, and any remaining work here. Follow the repository and path-specific agent guides.
+Stages 1–3 are implemented. Each stage is a separate implementation session and commit handoff. At each handoff, record the checks, results, and any remaining work here. Follow the repository and path-specific agent guides.
 
 ## Goal and baseline
 
@@ -48,20 +48,25 @@ The current catalog expansion has eight extra lookups and 20 seconds shared acro
 
 ### Stage 3 qualification handoff (2026-11-25)
 
-**Resume here.** E-3 is open. Add one delayed retry to the Deadwax live suite for each scenario whose sole failure is HTTP 503 from MusicBrainz after the HTTP client's existing retries. Run the original cases first, wait 30 seconds if any qualify, then rerun those cases once, in order. Report first-attempt failures and retry outcomes. A second 503 or any other failure still fails the suite. Keep the standard corpus, assertions, and production HTTP retry behavior.
+E-3 is closed. The Deadwax live suite finishes the first pass, waits 30 seconds if a scenario failed solely because MusicBrainz returned HTTP 503 after HTTP retries, and repeats eligible scenarios once in their original order. The report shows every attempt. A failed retry or an independent first-pass failure fails the suite.
 
-Run the offline checks and strict documentation build in `../deadwax`, then run the full `NO_PROXY=musicbrainz.org uv run poe test-live`. Close E-3 in `DEADWAX_PLAN.md` only after the full suite passes, including the eligible retries. Then implement the two catalog transitions above and stop at the stage 3 boundary. Release Deadwax and update the Mixhound dependency and lockfile in stage 4.
-
-- Deadwax `38fbbc2` fixed Nodriver navigation and preserves a confirmed block in the source diagnostic when the final HTML transport fails. Deadwax `4b23533` switched Discogs to API v2 for all lookups and removed release-page user reviews. The separate API inventory is recorded in `DEADWAX_PLAN.md`. Additional API fields were verified on a live response and are outside the implementation of that change.
-- On `4b23533`, targeted Discogs live checks passed for release, artist, and label IDs without a token and an album search with a token. `uv run poe check` passed with 1,300 tests and 96.99% branch coverage. The strict documentation build passed.
-- The latest complete live run finished all 29 scenarios in 5 minutes 22 seconds. It passed 26, including all six artist and label scenarios, Genius, and all three MusicBrainz cases that failed in the previous full run. The latest failures were all MusicBrainz HTTP 503 on `codeine_promise_of_love`, `spiritualized_shine_a_light`, and `jeff_buckley_sky_blue_skin`.
+`NO_PROXY=musicbrainz.org uv run poe test-live` passed all 29 scenarios on the first attempt in 338.77 seconds. The six artist and label cases and Genius passed. Simulated runs separately verified the delayed retry, its ordering, and the exit status for recovery, repeated HTTP 503, and other failures.
 
 #### Earlier qualification evidence
 
-- E-3 remains open. The standard Deadwax live suite failed in the track corpus. A repeat with `NO_PROXY=musicbrainz.org` passed all six artist and label cases and the first two track cases. It was stopped after three failures: Discogs reviews raised a Nodriver `AttributeError` on `deadbeat_blue_moon`, and MusicBrainz returned HTTP 503 on `open_yellow_circle` and `jason_gibbs_starlings`. The remaining 18 cases did not complete.
+- Deadwax `38fbbc2` fixed Nodriver navigation and preserves a confirmed block in the source diagnostic when the final HTML transport fails. Deadwax `4b23533` switched Discogs to API v2 for all lookups and removed release-page user reviews. The separate API inventory is recorded in `DEADWAX_PLAN.md`. Additional API fields were verified on a live response and are outside the implementation of that change.
+- On `4b23533`, targeted Discogs live checks passed for release, artist, and label IDs without a token and an album search with a token. `uv run poe check` passed with 1,300 tests and 96.99% branch coverage. The strict documentation build passed.
+- The preceding complete live run finished all 29 scenarios in 5 minutes 22 seconds. It passed 26, including all six artist and label scenarios, Genius, and all three MusicBrainz cases that failed in the previous full run. MusicBrainz returned HTTP 503 on `codeine_promise_of_love`, `spiritualized_shine_a_light`, and `jeff_buckley_sky_blue_skin`.
+- An earlier standard Deadwax live suite failed in the track corpus. A repeat with `NO_PROXY=musicbrainz.org` passed all six artist and label cases and the first two track cases. It was stopped after three failures: Discogs reviews raised a Nodriver `AttributeError` on `deadbeat_blue_moon`, and MusicBrainz returned HTTP 503 on `open_yellow_circle` and `jason_gibbs_starlings`. The remaining 18 cases did not complete.
 - Compared the pinned v0.2.0 (`2cea710`) with Deadwax `9424f37`. All three cover regression cases passed on the current revision and failed on the pin. Live, current SecondHandSongs found sourced cover relations for Johnny Cash's *Hurt* and This Mortal Coil's *Song to the Siren*, which the pinned adapter missed. The original by Nine Inch Nails was rejected as a cover by both. Current MusicBrainz found the This Mortal Coil cover in one run. Intermittent HTTP 503 prevented a matched comparison across the MusicBrainz cases.
 - `uv run poe check` passed in Mixhound (860 tests, 95.45% branch-enabled coverage) and Deadwax (1,303 tests, 97.00%). The strict Deadwax documentation build passed. The checks used the existing project environments.
-- A successful standard E-3 run is still required before implementing release tracklists and work performances. Transition fixtures, transition live checks, and the release and dependency update remain pending.
+
+### Stage 3 implementation handoff (2026-11-25)
+
+- Deadwax exposes `release_tracklist()` for exact MusicBrainz and Discogs release IDs and `work_performances()` for MusicBrainz Work IDs. Both are opt-in and return bounded, sourced results with truncation and coverage diagnostics. Release tracks preserve position and credited names. Work results separate work and recording identity and retain explicit cover attributes.
+- Deadwax `uv run poe check` passed with 1,306 tests and 96.99% branch-enabled coverage. Ruff, all 16 import contracts, mypy, and the strict documentation build passed.
+- Uncached live checks returned the requested first three tracks from each of two *OK Computer* editions and 15 *Song to the Siren* performances, including 11 explicit covers. Deadwax's `DEADWAX_PLAN.md` records the release and work IDs.
+- Stage 4 starts with the Deadwax release and the Mixhound dependency and lockfile update.
 
 ## 4. Integrate the Deadwax transitions in Mixhound
 
