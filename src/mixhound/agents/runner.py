@@ -13,8 +13,13 @@ from mixhound.agents.failures import failure_code
 from mixhound.agents.link_finder import build_link_finder
 from mixhound.agents.orchestrator import build_orchestrator
 from mixhound.agents.researcher import build_researcher
-from mixhound.agents.telemetry import call_usage
-from mixhound.models.research import LinkSearchOutput, ResearchOutput, ResearchSummary
+from mixhound.agents.telemetry import call_usage, telemetry
+from mixhound.models.research import (
+    CoverQuoteVerdicts,
+    LinkSearchOutput,
+    ResearchOutput,
+    ResearchSummary,
+)
 from mixhound.services.agentic import AgenticWorkspace
 from mixhound.services.evidence import noted_output
 from mixhound.services.research import AgentCall, Effort, ResearchError
@@ -64,6 +69,12 @@ class PydanticResearchAgents:
         self.researcher = build_researcher()
         self.link_finder = build_link_finder()
         self.orchestrator = build_orchestrator()
+        self.cover_checker = Agent(
+            output_type=CoverQuoteVerdicts,
+            deps_type=ToolDeps,
+            capabilities=[telemetry()],
+            name="cover_quotes",
+        )
 
     async def research(self, state: RunState, call: AgentCall, prompt: str) -> ResearchOutput:
         """Research candidates; the research cannot work without web search."""
@@ -78,6 +89,12 @@ class PydanticResearchAgents:
         if self.toolbox.search is None:
             raise ResearchError("search_unavailable", "No web search is configured")
         return await self._research(self.orchestrator, state, call, prompt, workspace)
+
+    async def check_cover_quotes(
+        self, state: RunState, call: AgentCall, prompt: str
+    ) -> CoverQuoteVerdicts:
+        """Classify a fixed batch of excerpts without tools."""
+        return await self._run(self.cover_checker, ToolDeps(state, call, self.toolbox), prompt)
 
     async def find_links(self, state: RunState, call: AgentCall, prompt: str) -> LinkSearchOutput:
         """Find track pages of known recordings."""
@@ -124,13 +141,21 @@ class PydanticResearchAgents:
                     request_limit=call.requests,
                     cost_limit=call.max_usd,
                 ):
+                    settings = self.models.settings(
+                        call.reasoning_effort, call.model, helper=call.helper
+                    )
+                    if call.max_tokens is not None:
+                        settings = {
+                            **settings,
+                            "max_tokens": min(
+                                settings.get("max_tokens", call.max_tokens), call.max_tokens
+                            ),
+                        }
                     result = await agent.run(
                         prompt,
                         deps=deps,
                         model=self.models.model(call.model, helper=call.helper),
-                        model_settings=self.models.settings(
-                            call.reasoning_effort, call.model, helper=call.helper
-                        ),
+                        model_settings=settings,
                         instructions=call.instructions,
                         usage_limits=UsageLimits(request_limit=call.requests),
                         usage=usage,

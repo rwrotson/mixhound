@@ -192,7 +192,10 @@ class DiscoveryExecutor:
                 web_finds(state, tracks),
                 self.scoring,
             )
-            rejections = publish_result(result, run_input, state.confirmed, exclusions)
+            covers = await self.steps.confirm_covers(state, tracks)
+            rejections = publish_result(
+                result, run_input, state.confirmed, exclusions, covers=covers
+            )
             state.rejections += rejections
             observe("candidate.publication", result=result, rejections=rejections)
             state.web_discoveries = sum(track.id in web_only for track in result.results)

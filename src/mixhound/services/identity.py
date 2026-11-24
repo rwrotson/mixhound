@@ -41,6 +41,17 @@ def version_tokens(*values: str | None) -> frozenset[str]:
     return frozenset(token for token in found if token not in _NEUTRAL_VERSIONS)
 
 
+_COVER_SUFFIX = re.compile(r"\s*(?:\(cover\)|\[cover\])\s*$", re.IGNORECASE)
+
+
+def recording_title_and_version(title: str, version: str | None) -> tuple[str, str | None]:
+    """Separate the cover attribution from recording-version markers."""
+    base = _COVER_SUFFIX.sub("", title) or title
+    if version and "cover" in version_tokens(version):
+        version = re.sub(r"\bcover\b", "", version, flags=re.IGNORECASE).strip(" ,-/;()[]")
+    return base, version or None
+
+
 def core_title(title: str) -> str:
     """Return a title without featured artists, version labels and years."""
     folded = _FEATURING.sub("", fold(title))
@@ -133,7 +144,8 @@ def _identity_matches(
     return (
         title_ok
         and artist_ok
-        and version_tokens(found_title) == version_tokens(wanted.title, wanted.version)
+        and version_tokens(_COVER_SUFFIX.sub("", found_title))
+        == version_tokens(*recording_title_and_version(wanted.title, wanted.version))
     )
 
 

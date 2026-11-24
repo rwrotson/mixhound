@@ -10,7 +10,7 @@ from mixhound.models.domain import (
     DiscoverySession,
     DiscoverySettings,
 )
-from mixhound.models.research import LinkSearchOutput, ResearchOutput
+from mixhound.models.research import CoverQuoteVerdicts, LinkSearchOutput, ResearchOutput
 from mixhound.services.agentic import AgenticWorkspace
 from mixhound.services.ports import (
     HTML,
@@ -189,6 +189,13 @@ class FakeAgents:
     async def research(self, state: RunState, call: AgentCall, prompt: str) -> ResearchOutput:
         answer = self._answer(state, call, prompt)
         assert isinstance(answer, ResearchOutput)
+        return answer
+
+    async def check_cover_quotes(
+        self, state: RunState, call: AgentCall, prompt: str
+    ) -> CoverQuoteVerdicts:
+        answer = self._answer(state, call, prompt)
+        assert isinstance(answer, CoverQuoteVerdicts)
         return answer
 
     async def find_links(self, state: RunState, call: AgentCall, prompt: str) -> LinkSearchOutput:

@@ -139,7 +139,9 @@ def _exclusion(track: DiscoveryTrack, screen: _Screen, seen: set[str]) -> str | 
         cover_gap: str | None = "Cover lacks original-work attribution"
     else:
         cover_gap = None
-    return exclusion_reason(track, screen.run_input, screen.exclusions) or cover_gap
+    return exclusion_reason(track, screen.run_input, screen.exclusions) or (
+        cover_gap if screen.strict else None
+    )
 
 
 def exclusion_reason(
@@ -162,7 +164,7 @@ def _settings_exclusion(
     """Return why the run settings exclude a recording."""
     if artist in {normalize(value) for value in settings.excluded_artists}:
         return "Excluded artist"
-    # An undated recording stays; `_publication_gap` keeps it a lead.
+    # An undated recording stays; `publication_gap` keeps it a lead.
     if track.year is not None and (
         (settings.year_from is not None and track.year < settings.year_from)
         or (settings.year_to is not None and track.year > settings.year_to)
@@ -244,15 +246,13 @@ def validate_research_result(
     exclusions: Exclusions = NO_EXCLUSIONS,
 ) -> DiscoveryResearchResult:
     """Raise on the first contract violation; used where an answer must already be clean."""
-    from mixhound.services.evidence.verdicts import _publication_gap  # noqa: PLC0415
+    from mixhound.services.evidence.verdicts import publication_gap  # noqa: PLC0415
 
     screen = _Screen(run_input, exclusions, strict=True)
     _screen(result, screen)
     for track in result.results:
         gap = (
-            _publication_gap(track, run_input.settings)
-            if track.verification == "verified"
-            else None
+            publication_gap(track, run_input.settings) if track.verification == "verified" else None
         )
         if gap:
             raise ResearchEvidenceError(gap)

@@ -281,3 +281,13 @@ async def test_text_answer_is_kept_when_the_output_is_invalid() -> None:
 
     assert caught.value.code == "invalid_result"
     assert state.answers["listening"] == "no tool"
+
+
+async def test_cover_classifier_uses_one_tool_free_helper_request() -> None:
+    runner, models = agents(TestModel(custom_output_args={"confirmed": []}))
+    state = run_state().state
+    call = AgentCall("cover_quotes", 20, "Read quotes.", helper=True, requests=1, max_tokens=1024)
+
+    assert (await runner.check_cover_quotes(state, call, "[]")).confirmed == []
+    assert state.usage[call.label].turns == 1
+    assert models.asked == [(None, True, None), (None, True, None)]

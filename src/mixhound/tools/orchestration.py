@@ -129,6 +129,8 @@ def _candidate_text(number: int, report: CandidateReport) -> str:
     ]
     if checked:
         parts.append("source pages: " + "; ".join(checked))
+    if report.cover_status:
+        parts.append(f"cover attribution: {report.cover_status}")
     if report.listening_urls:
         parts.append("track pages: " + ", ".join(report.listening_urls))
     if report.audio_similarity is not None:

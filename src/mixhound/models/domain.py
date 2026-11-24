@@ -116,6 +116,7 @@ class DiscoverySource(Record):
     reachable: bool | None = None
     matches_recording: bool | None = None
     sonic_excerpt: str | None = None
+    cover_quote: str | None = None
 
 
 class DiscoveryListeningLink(Record):

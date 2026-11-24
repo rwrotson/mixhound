@@ -34,6 +34,7 @@ from pydantic import TypeAdapter
 
 from mixhound.config import DeadwaxSettings
 from mixhound.services.cache import CacheSpace, fingerprint, refreshing, remember, typed_codec
+from mixhound.services.identity import recording_title_and_version
 from mixhound.services.ports import (
     CATALOG_SOURCES,
     Cache,
@@ -217,6 +218,7 @@ async def open_catalog(
 
 
 def _query(artist: str, title: str, version: str | None, isrc: str | None) -> TrackQuery:
+    title, version = recording_title_and_version(title, version)
     # deadwax reads the version from the title, as catalogs print it.
     if version and version.casefold() not in title.casefold():
         title = f"{title} ({version})"

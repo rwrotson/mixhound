@@ -29,7 +29,7 @@ CONCURRENCY = 4
 # The page condenser's calls, many per run, add up under this one label.
 CONDENSE_LABEL = "condense"
 # LLM calls that support the research rather than research the references themselves.
-RESEARCH_HELPER_LABELS = {"listening", CONDENSE_LABEL}
+RESEARCH_HELPER_LABELS = {"listening", "cover_quotes", CONDENSE_LABEL}
 RESEARCH_STAGE = "research"
 # Every stage in run order, for the progress step; a run skips the ones it does not need.
 STAGE_ORDER = (

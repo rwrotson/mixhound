@@ -121,3 +121,15 @@ def test_unconfirmed_weak_or_unexplained_candidates_stay_leads() -> None:
     assert len(result.unverified_leads) == 5
     assert rejections == [("E", "Verified result lacks recording evidence", "demoted")]
     assert {item.verification for item in result.unverified_leads} == {"unverified"}
+
+
+def test_cover_requires_its_own_evidence_after_identity_confirmation() -> None:
+    candidate = track("A", version_qualifier="cover", original_artist="B", original_title="Song")
+    result = DiscoveryResearchResult(results=[candidate])
+    run_input = DiscoveryRunInput()
+
+    publish_result(result, run_input, {candidate.id})
+    assert result.results == []
+    assert result.unverified_leads == [candidate]
+    publish_result(result, run_input, {candidate.id}, covers={candidate.id})
+    assert result.results == [candidate]

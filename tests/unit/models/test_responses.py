@@ -51,6 +51,7 @@ def test_out_models_hide_only_internal_fields() -> None:
     assert set(DiscoverySource.model_fields) - set(SourceOut.model_fields) == {
         "version",
         "sonic_excerpt",
+        "cover_quote",
     }
     assert set(SourceOut.model_fields) <= set(DiscoverySource.model_fields)
 

@@ -10,6 +10,7 @@ from mixhound.models.domain import (
     DiscoverySource,
     DiscoveryTrack,
 )
+from mixhound.models.research import CoverQuote
 from mixhound.services.cache import (
     DAY,
     CacheSpace,
@@ -18,6 +19,7 @@ from mixhound.services.cache import (
     remember,
     typed_codec,
 )
+from mixhound.services.evidence.covers import COVER_QUOTE_LIMIT, cover_quote, needs_cover_evidence
 from mixhound.services.evidence.verdicts import MIN_VERIFIED_SCORE
 from mixhound.services.exclusions import metadata_key
 from mixhound.services.identity import identity_matches, recording_key
@@ -37,6 +39,7 @@ from mixhound.services.ports import (
     FetchError,
     TrackCatalog,
 )
+from mixhound.services.reading import read_page
 from mixhound.services.run_state import RunState, alternates, bounded
 from mixhound.services.run_trace import observe
 from mixhound.services.urls import host_matches
@@ -46,6 +49,7 @@ log = logging.getLogger(__name__)
 MAX_SOURCES_CHECKED = 6
 MAX_LINKS_CHECKED = 8
 PAGE_MATCHES = CacheSpace("page-match", 14 * DAY)
+COVER_PAGE_MATCHES = CacheSpace("cover-page-match-v1", 14 * DAY, private=True)
 PRIVATE_PAGE_MATCHES = CacheSpace("page-match-v2", 14 * DAY, private=True)
 VERIFIED_LINKS = CacheSpace("verified-listening-links-v1", None)
 _LINKS = typed_codec(TypeAdapter(list[DiscoveryListeningLink]), keep=bool)
@@ -63,12 +67,15 @@ def likely_result(state: RunState, track: DiscoveryTrack) -> bool:
 
 
 def _link_key(track: DiscoveryTrack) -> str:
-    return fingerprint(metadata_key(track), track.artist_alt, track.title_alt, track.isrc)
+    key = fingerprint(metadata_key(track), track.artist_alt, track.title_alt, track.isrc)
+    return fingerprint(key, "cover-identity-v1") if needs_cover_evidence(track) else key
 
 
 def _page_address(url: str, track: DiscoveryTrack) -> tuple[CacheSpace, str]:
     parts = urlsplit(url)
     space = PRIVATE_PAGE_MATCHES if parts.query or parts.username else PAGE_MATCHES
+    if needs_cover_evidence(track):
+        space = COVER_PAGE_MATCHES
     return space, fingerprint(
         url, track.artist, track.title, track.version_qualifier, alternates(track)
     )
@@ -256,6 +263,23 @@ class ResultVerifier:
                     break
 
         await bounded(result.results + result.unverified_leads, confirm)
+
+    async def cover_excerpt(self, state: RunState, track: DiscoveryTrack) -> CoverQuote | None:
+        """Find one cited cover excerpt in the observed or freshly fetched source."""
+        for source in track.sources[:MAX_SOURCES_CHECKED]:
+            quote = (source.cover_quote or "").strip()
+            if not quote or len(quote) > COVER_QUOTE_LIMIT:
+                continue
+            state.check()
+            entry = state.pages.get(source.url)
+            if entry is None and self.pages is not None:
+                try:
+                    entry = await read_page(self.pages.fetch, source.url, self.cache)
+                except FetchError, OSError, ValueError:
+                    continue
+            if entry is not None and (checked := cover_quote(track, entry[0], quote, entry[1])):
+                return checked
+        return None
 
     async def page_matches(self, url: str, track: DiscoveryTrack) -> bool | None:
         """Whether the page names this recording; None when it could not be fetched."""

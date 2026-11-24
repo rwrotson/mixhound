@@ -78,6 +78,11 @@ def _absorb(kept: ResearchCandidate, other: ResearchCandidate) -> ResearchCandid
         excerpt = excerpts.get((source.url, source.claim, source.target_type))
         if excerpt and not source.sonic_excerpt:
             kept.sources[index] = source.model_copy(update={"sonic_excerpt": excerpt})
+    quotes = {source.url: source.cover_quote for source in other.sources if source.cover_quote}
+    for index, source in enumerate(kept.sources):
+        quote = quotes.get(source.url)
+        if quote and not source.cover_quote:
+            kept.sources[index] = source.model_copy(update={"cover_quote": quote})
     kept.sources += [source for source in other.sources if source.url not in urls]
     kept.listening_urls = list(dict.fromkeys(kept.listening_urls + other.listening_urls))
     kept.researched = kept.researched or other.researched

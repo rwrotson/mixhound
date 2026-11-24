@@ -7,6 +7,7 @@ from mixhound.models.domain import (
     DiscoverySettings,
     DiscoveryTrack,
 )
+from mixhound.services.evidence.covers import needs_cover_evidence
 from mixhound.services.evidence.links import has_sonic_evidence
 from mixhound.services.evidence.screening import Rejection
 from mixhound.services.exclusions import NO_EXCLUSIONS, Exclusions
@@ -17,7 +18,7 @@ from mixhound.services.run_trace import observe_candidate
 MIN_VERIFIED_SCORE = 40
 
 
-def _publication_gap(track: DiscoveryTrack, settings: DiscoverySettings) -> str | None:
+def publication_gap(track: DiscoveryTrack, settings: DiscoverySettings) -> str | None:
     """Return why a recording cannot be published as a verified result."""
     if not track.researched:
         return "Not researched"
@@ -56,6 +57,7 @@ def _split_verified(
     settings: DiscoverySettings,
     confirmed: Collection[UUID],
     rejections: list[Rejection],
+    covers: Collection[UUID],
 ) -> tuple[list[DiscoveryTrack], list[DiscoveryTrack]]:
     """Mark each candidate verified or a lead, noting demoted ones; return both lists."""
     verified: list[DiscoveryTrack] = []
@@ -63,7 +65,9 @@ def _split_verified(
     for track in result.results + result.unverified_leads:
         gap = None if track.id in confirmed else "Identity not confirmed by an independent source"
         if gap is None:
-            gap = _publication_gap(track, settings)
+            gap = publication_gap(track, settings)
+        if gap is None and needs_cover_evidence(track) and track.id not in covers:
+            gap = "Cover attribution not confirmed by an independent source"
         observe_candidate(
             "candidate.evidence_verdict",
             track,
@@ -86,6 +90,8 @@ def publish_result(
     run_input: DiscoveryRunInput,
     confirmed: Collection[UUID],
     exclusions: Exclusions = NO_EXCLUSIONS,
+    *,
+    covers: Collection[UUID] = (),
 ) -> list[Rejection]:
     """Decide verified results and leads from server-side evidence.
 
@@ -95,7 +101,7 @@ def publish_result(
     """
     settings = run_input.settings
     rejections: list[Rejection] = []
-    verified, leads = _split_verified(result, settings, confirmed, rejections)
+    verified, leads = _split_verified(result, settings, confirmed, rejections, covers)
     verified.sort(key=_rank_score, reverse=True)
     per_artist: dict[str, int] = {}
     published: list[DiscoveryTrack] = []

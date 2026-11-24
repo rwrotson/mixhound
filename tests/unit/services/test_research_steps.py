@@ -11,14 +11,32 @@ from mixhound.models.domain import (
     DiscoveryRun,
     DiscoveryRunInput,
     DiscoverySettings,
+    DiscoverySource,
     DiscoveryTrack,
     SonicProfile,
 )
-from mixhound.models.research import FoundLink, LinkSearchOutput, ResearchCandidate, ResearchOutput
+from mixhound.models.research import (
+    CoverQuoteVerdicts,
+    FoundLink,
+    LinkSearchOutput,
+    ResearchCandidate,
+    ResearchOutput,
+)
 from mixhound.services.budgets import DEPTH_BUDGETS
 from mixhound.services.context import research_target
+from mixhound.services.evidence.covers import catalog_cover_url
 from mixhound.services.pages import PageInspector
-from mixhound.services.ports import CatalogLink, CatalogRecording
+from mixhound.services.ports import (
+    CatalogEntity,
+    CatalogEntityFacts,
+    CatalogEntityType,
+    CatalogLink,
+    CatalogRecording,
+    CatalogRelation,
+    CatalogSource,
+    FetchError,
+)
+from mixhound.services.reading import PageText
 from mixhound.services.research import (
     FOLLOWUP_MAX_USD,
     MAX_FOLLOWUP_TRACKS,
@@ -300,3 +318,130 @@ async def test_orchestrator_runs_with_both_skills_and_keeps_its_notes() -> None:
     assert (call.label, call.seconds, call.max_usd, call.notes) == ("research", 300, 2.0, True)
     assert call.instructions.startswith("# Discovery orchestration")
     assert "\n# Music similarity research" in call.instructions
+
+
+COVER_URL = "https://example.org/release"
+COVER_QUOTE = "On New Title, Performed By interprets Original Artist's Original Title."
+
+
+def cover_track(quote: str = COVER_QUOTE) -> DiscoveryTrack:
+    return DiscoveryTrack(
+        artist="Performed By",
+        title="New Title",
+        version_qualifier="cover",
+        original_artist="Original Artist",
+        original_title="Original Title",
+        researched=True,
+        similarity_score=70,
+        similarities=["Hazy phrasing"],
+        sources=[
+            DiscoverySource(
+                url=COVER_URL,
+                source_type="Label",
+                claim="Sparse arrangement",
+                target_type="album",
+                reachable=True,
+                matches_recording=True,
+                cover_quote=quote,
+            )
+        ],
+    )
+
+
+async def test_cover_quotes_batch_only_observed_excerpts() -> None:
+    state = run_state()
+    cover = cover_track()
+    second = cover_track()
+    fabricated = cover_track("The label never printed this quote.")
+    matches = CoverQuoteVerdicts(confirmed=[cover.id, second.id, fabricated.id])
+    research, agents = steps(
+        {"cover_quotes": matches}, {"example.org/release": f"<p>{COVER_QUOTE}</p>".encode()}
+    )
+    state.confirmed.update([cover.id, second.id, fabricated.id])
+
+    assert await research.confirm_covers(state, [cover, second, fabricated]) == {
+        cover.id,
+        second.id,
+    }
+    [(call, prompt)] = agents.calls
+    assert (call.requests, call.max_tokens, call.reasoning_effort) == (1, 1024, "low")
+    assert str(fabricated.id) not in prompt
+
+
+async def test_catalog_cover_survives_unavailable_helper() -> None:
+    state = run_state()
+    first, second = cover_track(), cover_track()
+    entity = CatalogEntity(CatalogEntityType.RECORDING, "New Title", artist="Performed By")
+    original = CatalogEntity(
+        CatalogEntityType.RECORDING, "Original Title", artist="Original Artist"
+    )
+    relation = CatalogRelation(
+        "cover_of", original, "recording", (CatalogSource("secondhandsongs", COVER_URL),)
+    )
+    state.recordings[first.id] = CatalogRecording(
+        first.artist,
+        first.title,
+        entity_facts=CatalogEntityFacts(entity, (), relations=(relation,)),
+    )
+    state.confirmed.update([first.id, second.id])
+    research, agents = steps(
+        {"cover_quotes": ResearchError("timeout")},
+        {"example.org/release": f"<p>{COVER_QUOTE}</p>".encode()},
+    )
+
+    assert await research.confirm_covers(state, [first]) == {first.id}
+    assert not agents.calls
+    assert await research.confirm_covers(state, [first, second]) == {first.id}
+    [(call, _)] = agents.calls
+    assert call.label == "cover_quotes"
+
+
+async def test_cover_quotes_skip_spent_budget_and_unreachable_sources() -> None:
+    state = run_state(max_usd=0.01)
+    candidate = cover_track()
+    state.confirmed.add(candidate.id)
+    research, agents = steps({}, {"example.org/release": FetchError("unreachable")})
+
+    state.metrics.cost_usd = 0.01
+    assert not await research.confirm_covers(state, [candidate])
+    state.metrics.cost_usd = 0
+    assert not await research.confirm_covers(state, [candidate])
+    candidate.sources[0].cover_quote = None
+    assert not await research.confirm_covers(state, [candidate])
+    assert not agents.calls
+
+
+async def test_cover_quote_from_observed_page_must_name_the_original() -> None:
+    state = run_state()
+    candidate = cover_track()
+    candidate.original_title = None
+    state.pages[COVER_URL] = (COVER_URL, PageText(("Title: Performed By",), COVER_QUOTE))
+    state.confirmed.add(candidate.id)
+    research, agents = steps({})
+
+    assert not await research.confirm_covers(state, [candidate])
+    assert not agents.calls
+
+
+def test_catalog_cover_requires_matching_attribution_and_provenance() -> None:
+    cover = cover_track()
+    entity = CatalogEntity(CatalogEntityType.RECORDING, "New Title", artist="Performed By")
+    unrelated = CatalogEntity(CatalogEntityType.WORK, "Unrelated", artist="Original Artist")
+    anonymous = CatalogEntity(CatalogEntityType.WORK, "Original Title")
+    original = CatalogEntity(
+        CatalogEntityType.RECORDING, "Original Title", artist="Original Artist"
+    )
+    relations = (
+        CatalogRelation("remix_of", original, "recording", ()),
+        CatalogRelation("cover_of", unrelated, "work", ()),
+        CatalogRelation("cover_of", anonymous, "work", ()),
+        CatalogRelation("cover_of", original, "recording", (CatalogSource("lastfm", COVER_URL),)),
+        CatalogRelation("cover_of", original, "recording", (CatalogSource("secondhandsongs"),)),
+    )
+    recording = CatalogRecording(
+        cover.artist, cover.title, entity_facts=CatalogEntityFacts(entity, (), relations=relations)
+    )
+
+    assert catalog_cover_url(cover, recording) is None
+    cover.original_artist = None
+    assert catalog_cover_url(cover, recording) is None

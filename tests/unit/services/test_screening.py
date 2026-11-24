@@ -46,11 +46,6 @@ def screen(
         (track(), DiscoverySettings(excluded_artists=["DUSTER"]), "Excluded artist"),
         (track(year=1990), DiscoverySettings(year_from=1995), "Outside requested year range"),
         (track(year=2001), DiscoverySettings(year_to=2000), "Outside requested year range"),
-        (
-            track(version_qualifier="cover"),
-            DiscoverySettings(),
-            "Cover lacks original-work attribution",
-        ),
     ],
 )
 def test_excluded_candidates_are_dropped(
@@ -179,3 +174,11 @@ def test_exclusion_reason_matches_the_screening() -> None:
 
     assert exclusion_reason(track(), DiscoveryRunInput()) is None
     assert exclusion_reason(track(), DiscoveryRunInput(settings=settings)) == "Excluded artist"
+
+
+def test_cover_without_attribution_reaches_verification() -> None:
+    candidate = track(version_qualifier="cover")
+    result, rejections = screen(candidate)
+
+    assert result.results == [candidate]
+    assert not rejections

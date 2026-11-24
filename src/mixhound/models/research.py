@@ -1,4 +1,5 @@
 from typing import Literal
+from uuid import UUID
 
 from pydantic import BaseModel, Field
 
@@ -15,10 +16,33 @@ class ResearchSource(BaseModel):
     target_type: Literal["track", "album", "artist", "review", "other"] = Field(
         description="What the page really is"
     )
+    cover_quote: str | None = Field(
+        default=None,
+        description="Up to 500 verbatim characters linking this recording to its original work",
+    )
     sonic_excerpt: str | None = Field(
         default=None,
         description="Up to 160 characters copied verbatim from the page for this sonic claim",
     )
+
+
+class CoverQuote(BaseModel):
+    """A source excerpt observed by the server and the attribution it may support."""
+
+    candidate_id: UUID
+    artist: str
+    title: str
+    original_artist: str
+    original_title: str
+    quote: str
+    source_url: str
+    page_title: str | None = None
+
+
+class CoverQuoteVerdicts(BaseModel):
+    """Candidates whose exact cover attribution is supported by their quote."""
+
+    confirmed: list[UUID]
 
 
 class ResearchPath(BaseModel):

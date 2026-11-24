@@ -11,6 +11,7 @@ from mixhound.services.audio import AudioMatcher
 from mixhound.services.budgets import DEPTH_BUDGETS
 from mixhound.services.context import StrategyShare, build_context
 from mixhound.services.evidence import candidate_key, has_sonic_evidence, research_result
+from mixhound.services.evidence.covers import catalog_cover_url, needs_cover_evidence
 from mixhound.services.exclusions import Exclusions, metadata_key
 from mixhound.services.graph.browse import neighbors
 from mixhound.services.graph.expand import Expansion
@@ -82,6 +83,7 @@ class CandidateReport:
     sources: list[SourceCheck] = field(default_factory=list)
     audio_similarity: float | None = None
     audio_evidence: str | None = None
+    cover_status: str | None = None
 
 
 @dataclass(frozen=True)
@@ -473,6 +475,13 @@ class AgenticWorkspace:
                     ],
                     audio_similarity=track.audio_similarity,
                     audio_evidence=track.audio_analysis_evidence,
+                    cover_status=(
+                        "confirmed by catalog"
+                        if catalog_cover_url(track, recording)
+                        else "needs an original-work source or verbatim quote"
+                    )
+                    if needs_cover_evidence(track)
+                    else None,
                 )
             )
         return reports

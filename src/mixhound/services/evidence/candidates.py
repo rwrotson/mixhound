@@ -63,6 +63,7 @@ def candidate_track(
                 claim=source.claim,
                 target_type=source.target_type,
                 sonic_excerpt=source.sonic_excerpt,
+                cover_quote=source.cover_quote,
             )
             for source in candidate.sources
         ],

@@ -164,3 +164,22 @@ async def test_resolve_reads_the_recording_a_page_describes(
     pages = inspector({url.removeprefix("https://"): body})
 
     assert await pages.resolve(url) == expected
+
+
+async def test_cover_identity_can_match_an_unmarked_track_but_not_a_live_version() -> None:
+    pages = inspector(
+        {
+            "example.org/studio": b"<html><body>Artist - New Title</body></html>",
+            "example.org/live": b"<html><body>Artist - New Title (Live)</body></html>",
+        }
+    )
+
+    assert await pages.verify_recording(
+        "https://example.org/studio", "Artist", "New Title", "cover"
+    )
+    assert not await pages.verify_recording(
+        "https://example.org/live", "Artist", "New Title", "cover"
+    )
+    assert await pages.verify_recording(
+        "https://example.org/live", "Artist", "New Title", "cover live"
+    )

@@ -11,6 +11,7 @@ from mixhound.services.identity import (
     fold,
     identity_matches,
     name_variants,
+    recording_title_and_version,
     version_tokens,
 )
 from mixhound.services.ports import FetchError, PageFetch
@@ -249,11 +250,15 @@ class PageInspector:
 def page_text_matches(text: str, wanted: WantedRecording, *, exact_version: bool = False) -> bool:
     """Check that the page names the artist and recording near each other."""
     page = fold(re.sub(r"\s+", " ", text))
-    wanted_versions = version_tokens(wanted.title, wanted.version)
-    qualifier = fold(wanted.version) if exact_version and wanted.version else ""
+    title, version = recording_title_and_version(wanted.title, wanted.version)
+    cover = (title, version) != (wanted.title, wanted.version) and (
+        "cover" in version_tokens(wanted.title, wanted.version)
+    )
+    wanted_versions = version_tokens(title, version)
+    qualifier = fold(version) if exact_version and version else ""
     alt_artist, alt_title = wanted.alternates
     artists = name_variants(wanted.artist) + ([alt_artist] if alt_artist else [])
-    titles = name_variants(wanted.title) + ([alt_title] if alt_title else [])
+    titles = name_variants(title) + ([alt_title] if alt_title else [])
     for artist_name in dict.fromkeys(artists):
         for title_name in dict.fromkeys(titles):
             artist_key, title_key = fold(artist_name), fold(title_name)
@@ -267,10 +272,25 @@ def page_text_matches(text: str, wanted: WantedRecording, *, exact_version: bool
                     continue
                 if qualifier and not contains_words(nearby, qualifier):
                     continue
-                observed = version_tokens(nearby)
-                matches = (
-                    wanted_versions == observed if exact_version else wanted_versions <= observed
-                )
-                if matches:
+                if _page_versions_match(
+                    nearby,
+                    page[match.end() : match.end() + 32],
+                    wanted_versions,
+                    cover=cover,
+                    exact=exact_version,
+                ):
                     return True
     return False
+
+
+def _page_versions_match(
+    nearby: str, suffix: str, wanted: frozenset[str], *, cover: bool, exact: bool
+) -> bool:
+    observed = version_tokens(nearby)
+    if cover:
+        # Ignore the cover tag, but keep a competing version next to the track title.
+        after_title = version_tokens(suffix.strip().partition(" ")[0]) - {"cover"}
+        if after_title - wanted:
+            return False
+        observed -= {"cover"}
+    return wanted == observed if exact else wanted <= observed

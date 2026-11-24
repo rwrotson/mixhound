@@ -51,3 +51,5 @@ Return only JSON matching the schema, with no candidates: `sonic_profile`; `summ
 ## Strategy runs
 
 If the run data has a `strategy`, the orchestrator delegated this search to you. Search only along the path it describes; `candidate_pool` and `budget` are already narrowed to it. If the run data has a `profile`, the references were already studied: don't research them again, and return that profile as `sonic_profile` unchanged. Without a `profile`, write `sonic_profile` as in step 1.
+
+For a cover, include a short verbatim `cover_quote` from an opened source that connects the specific performance to the named original. If you found a catalog relation, cite its source. A tracklisting or an artist and title match alone does not establish a cover.
