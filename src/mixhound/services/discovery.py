@@ -17,6 +17,7 @@ from mixhound.services.audio import AudioMatcher
 from mixhound.services.budgets import DEPTH_BUDGETS
 from mixhound.services.context import build_context, exclusions_from_history, research_target
 from mixhound.services.evidence import (
+    Rejection,
     ResearchEvidenceError,
     has_sonic_evidence,
     merge_outputs,
@@ -145,6 +146,18 @@ class DiscoveryExecutor:
         run.sonic_profile = result.sonic_profile
         run.status = "completed"
 
+    @staticmethod
+    def _screen_history(state: RunState, result: DiscoveryResearchResult) -> None:
+        for tracks in (result.results, result.unverified_leads):
+            kept = []
+            for track in tracks:
+                reason = state.history_rejection(track, "final_verification")
+                if reason is None:
+                    kept.append(track)
+                else:
+                    state.rejections.append(Rejection(track.artist, track.title, reason, "dropped"))
+            tracks[:] = kept
+
     async def _verify(
         self,
         state: RunState,
@@ -156,11 +169,13 @@ class DiscoveryExecutor:
         run_input = state.run.input
         with state.enter("evidence"):
             state.rejections += screen_research_result(result, run_input, exclusions)
+            self._screen_history(state, result)
         with state.enter("catalog"):
             # The catalog request also supplies the recording's service links (V1 expand_links
             # and search_youtube), so the link search below only promotes album pages.
             await self.verifier.confirm_catalog(state, result)
             state.rejections += screen_research_result(result, run_input, exclusions)
+            self._screen_history(state, result)
         with state.enter("audio"):
             await workspace.complete()
             await self.audio_matcher.compare(state, result, workspace.preparation)

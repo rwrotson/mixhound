@@ -10,8 +10,8 @@ from mixhound.models.domain import (
 from mixhound.models.scoring import ScoringWeights
 from mixhound.services.errors import MixhoundError
 from mixhound.services.evidence.scores import selection_score
-from mixhound.services.exclusions import NO_EXCLUSIONS, Exclusions, identity_keys
-from mixhound.services.identity import normalize, recording_key
+from mixhound.services.exclusions import NO_EXCLUSIONS, Exclusions, history_key, identity_keys
+from mixhound.services.identity import normalize
 from mixhound.services.run_trace import observe_candidate
 
 
@@ -180,7 +180,7 @@ def _repeat_exclusion(
     settings = run_input.settings
     references = run_input.references
     reference_keys = {
-        recording_key(ref.artist, ref.title, qualifier=ref.version_qualifier) for ref in references
+        history_key(ref.artist, ref.title, ref.version_qualifier) for ref in references
     }
     if keys & reference_keys:
         return "Reference recording"

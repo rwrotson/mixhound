@@ -20,6 +20,8 @@ This is research, not recall. The user knows the obvious answers; your value is 
 
 ## Method
 
+Count unseen recordings.
+
 Make at least 40% of your search actions web actions. Count `search_web` and `fetch_page` as web actions and `lookup_reference`, `describe_recording`, `graph_neighbors` and `expand` as catalog actions. Search reviews, mixes and tracklists for leads beyond the catalog pool.
 
 1. Write `sonic_profile` first, from the shared concrete qualities of high-priority positive references (arrangement, timbre, tempo feel, vocals, dynamics, texture, production) and what to avoid from negative references and feedback. Search a reference only if it has no note, tags or audio. Keep it short.

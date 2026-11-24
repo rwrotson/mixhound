@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from mixhound.models.domain import DiscoveryReference, DiscoveryRunInput
 from mixhound.services.audio import AudioAnalyzer
 from mixhound.services.audio_features import AudioFeatures
-from mixhound.services.exclusions import Exclusions
+from mixhound.services.exclusions import Exclusions, history_key
 from mixhound.services.identity import canonical_name, normalize, recording_key
 from mixhound.services.ports import (
     CatalogExplorer,
@@ -195,7 +195,10 @@ class LeadPool:
             or artist in self.excluded
             or key in self.seen
             or key in self.reference_keys
-            or self.exclusions.blocks({key})
+            or (
+                item.title is not None
+                and self.exclusions.was_shown({history_key(item.artist, item.title)})
+            )
             or self.per_artist.get(artist, 0) >= MAX_SIMILAR_PER_ARTIST
             or (item.title is None and artist in self.reference_artists)
         ):

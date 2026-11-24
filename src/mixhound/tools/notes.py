@@ -28,7 +28,10 @@ def note_candidate(deps: ToolDeps, candidate: ResearchCandidate) -> tuple[str, b
     """Record either fresh or reused evidence using the same limits and filters."""
     run_input = deps.state.run.input
     track = candidate_track(candidate, {reference.id for reference in run_input.references})
+    deps.state.check()
     reason = exclusion_reason(track, run_input, deps.state.exclusions)
+    if reason is None:
+        reason = deps.state.history_rejection(track, "record_candidate")
     if reason:
         deps.state.rejections.append(Rejection(track.artist, track.title, reason, "dropped"))
         return f"Not noted: {reason}; the server never shows it. Look elsewhere.", False
@@ -41,7 +44,13 @@ def note_candidate(deps: ToolDeps, candidate: ResearchCandidate) -> tuple[str, b
     deps.notes[key] = candidate
     deps.report()
     reply = f"Noted #{len(deps.notes)} ({len(deps.notes)} noted)."
-    artists = [note.artist for note in deps.notes.values()]
+    artists = [
+        note.artist
+        for note in deps.notes.values()
+        if not deps.state.exclusions.is_upgrade(
+            candidate_track(note, {reference.id for reference in run_input.references})
+        )
+    ]
     minimum = deps.call.min_searches
     if deps.state.sparse:
         minimum += min(6, (minimum + 2) // 3)

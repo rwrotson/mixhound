@@ -1,7 +1,13 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from mixhound.models.domain import DiscoveryTrack
-from mixhound.services.identity import recording_key
+from mixhound.services.identity import recording_key, recording_title_and_version
+
+
+def history_key(artist: str, title: str, version: str | None = None) -> str:
+    """Identify the same performance with or without cover attribution."""
+    title, version = recording_title_and_version(title, version)
+    return recording_key(artist, title, qualifier=version)
 
 
 def metadata_key(track: DiscoveryTrack) -> str:
@@ -21,7 +27,10 @@ def identifier_keys(external_id: str | None, isrc: str | None) -> set[str]:
 
 def identity_keys(track: DiscoveryTrack) -> set[str]:
     """Return the recording's metadata key and its stable identifiers."""
-    return {metadata_key(track), *identifier_keys(track.external_recording_id, track.isrc)}
+    return {
+        history_key(track.artist, track.title, track.version_qualifier),
+        *identifier_keys(track.external_recording_id, track.isrc),
+    }
 
 
 @dataclass(frozen=True)
@@ -32,6 +41,12 @@ class Exclusions:
     prior_artists: frozenset[str] = frozenset()
     upgrade_keys: frozenset[str] = frozenset()
     prior_identifiers: frozenset[str] = frozenset()
+
+    prior_urls: dict[str, frozenset[str]] = field(default_factory=dict)
+
+    def was_shown(self, keys: set[str]) -> bool:
+        """Check whether any identity was shown in the run history."""
+        return bool(keys & (self.prior_keys | self.prior_identifiers))
 
     def blocks(self, keys: set[str]) -> bool:
         """Check history while permitting an unverified lead to advance once."""

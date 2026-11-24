@@ -6,7 +6,7 @@ from mixhound.models.investigation_research import InvestigationResearch
 from mixhound.models.research import ResearchCandidate
 from mixhound.services.cache import fingerprint
 from mixhound.services.evidence import candidate_key, candidate_track, exclusion_reason
-from mixhound.services.exclusions import Exclusions
+from mixhound.services.exclusions import Exclusions, identity_keys
 from mixhound.services.identity import recording_key
 
 MAX_PRIOR_CANDIDATES = 12
@@ -74,7 +74,11 @@ def prior_candidates(
     for item in options:
         key = candidate_key(item.candidate)
         track = candidate_track(item.candidate, current_ids)
-        if key in seen or exclusion_reason(track, run.input, exclusions):
+        if (
+            key in seen
+            or exclusions.was_shown(identity_keys(track))
+            or exclusion_reason(track, run.input, exclusions)
+        ):
             continue
         seen.add(key)
         picked[f"p{len(picked) + 1}"] = item

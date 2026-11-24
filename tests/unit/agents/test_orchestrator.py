@@ -120,6 +120,7 @@ async def test_orchestrator_reuses_stage_evidence_without_delegating_again() -> 
         tools(("reuse_candidate", {"handle": "none"})),
         tools(("reuse_candidate", {"handle": "p1"})),
         tools(("reuse_candidate", {"handle": "p1", "score": 81, "rationale": "Quiet vocals"})),
+        tools(("reuse_candidate", {"handle": "p1", "score": 20, "rationale": "Changed"})),
         final(),
     )
     runner, _ = agents(FunctionModel(script))
@@ -131,6 +132,7 @@ async def test_orchestrator_reuses_stage_evidence_without_delegating_again() -> 
     assert "label_scene, partial" in seen[0]
     assert "Unknown prior research handle" in seen[1]
     assert "Supply a current score" in seen[2]
+    assert "Already reused" in seen[4]
     assert answer.candidates[0].similarity_score == 81
     assert answer.candidates[0].closest_reference_ids == [str(LOW.id)]
     assert answer.candidates[0].sources == past.sources

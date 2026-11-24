@@ -35,6 +35,8 @@ async def reuse_candidate(
     """
     deps = ctx.deps
     deps.state.check()
+    if handle in deps.reused_handles:
+        return "Already reused. Look for a new recording."
     item = deps.workspace.prior.get(handle) if deps.workspace else None
     if item is None:
         return "Unknown prior research handle."
@@ -48,5 +50,6 @@ async def reuse_candidate(
         candidate.researched = True
     reply, accepted = note_candidate(deps, candidate)
     if accepted:
+        deps.reused_handles.add(handle)
         deps.state.reused(f"stage:{item.stage}")
     return reply

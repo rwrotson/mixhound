@@ -17,13 +17,15 @@ from mixhound.models.research import ResearchCandidate, ResearchOutput
 from mixhound.models.state import RunProgress
 from mixhound.services.errors import MixhoundError
 from mixhound.services.evidence import Rejection
-from mixhound.services.exclusions import NO_EXCLUSIONS, Exclusions
+from mixhound.services.exclusions import NO_EXCLUSIONS, Exclusions, identity_keys
 from mixhound.services.graph.model import Graph
 from mixhound.services.graph.snapshot import GraphSnapshot
+from mixhound.services.identity import WantedRecording
 from mixhound.services.links import playable_link
+from mixhound.services.pages import page_text_matches
 from mixhound.services.ports import CatalogRecording
 from mixhound.services.reading import PageText
-from mixhound.services.run_trace import observe, operation
+from mixhound.services.run_trace import observe, observe_candidate, operation
 
 CONCURRENCY = 4
 # The page condenser's calls, many per run, add up under this one label.
@@ -136,6 +138,7 @@ class RunState:
     catalog_down: bool = False
     # Earlier proposals of the session, which the tools refuse as candidates.
     exclusions: Exclusions = NO_EXCLUSIONS
+    lead_upgrade_keys: set[str] = field(default_factory=set)
     # Catalog answers by recording key, so a recording checked twice costs one request.
     catalog_answers: dict[str, CatalogRecording | None] = field(default_factory=dict)
     # Recording lookups made by researchers for the catalog research quota.
@@ -180,6 +183,36 @@ class RunState:
         self.detail = code
         if self.stopped is None:
             self.stopped = (code, source)
+
+    def history_rejection(self, track: DiscoveryTrack, stage: str) -> str | None:
+        """Admit one previously shown lead supported by a newly observed track page."""
+        keys = identity_keys(track)
+        if self.exclusions.blocks(keys):
+            reason = "Previously proposed recording"
+        elif not self.exclusions.is_upgrade(track) or keys & self.lead_upgrade_keys:
+            return None
+        elif self.lead_upgrade_keys:
+            reason = "Previously shown lead: upgrade slot used"
+        else:
+            known = {url for key in keys for url in self.exclusions.prior_urls.get(key, ())}
+            wanted = WantedRecording(
+                track.artist, track.title, track.version_qualifier, alternates(track)
+            )
+            for source in track.sources:
+                entry = self.pages.get(source.url)
+                if source.target_type != "track" or entry is None:
+                    continue
+                url, page = entry
+                if (
+                    source.url not in known
+                    and url not in known
+                    and page_text_matches(page.text(), wanted, exact_version=True)
+                ):
+                    self.lead_upgrade_keys.update(keys)
+                    return None
+            reason = "Previously shown lead: no new matching track page"
+        observe_candidate("candidate.history", track, stage=stage, reason=reason)
+        return reason
 
     def check(self) -> None:
         """Stop the run between steps once it was cancelled."""

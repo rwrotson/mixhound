@@ -27,8 +27,9 @@ from mixhound.models.responses import RunOut
 from mixhound.models.scoring import ScoringWeights
 from mixhound.services.agentic import ORCHESTRATION_NOTE, AgenticWorkspace, DelegateLimits
 from mixhound.services.audio import AudioMatcher
+from mixhound.services.context import exclusions_from_history
 from mixhound.services.discovery import DiscoveryExecutor, _record_failure
-from mixhound.services.evidence import ResearchEvidenceError
+from mixhound.services.evidence import ResearchEvidenceError, candidate_track
 from mixhound.services.graph.build import RECORDING, admit, connects
 from mixhound.services.graph.model import Evidence, Seed
 from mixhound.services.pages import PageInspector
@@ -122,8 +123,19 @@ async def test_shown_lead_is_only_repeated_as_first_verified_result() -> None:
     assert not rejected.run.results
     assert not rejected.run.unverified_leads
 
-    promoted = run_state()
+    no_page = run_state()
     flow, _ = discovery({"research": words(), "listening": links})
+    await flow.execute(no_page, history)
+    assert not no_page.run.results
+    assert not no_page.run.unverified_leads
+
+    promoted = run_state()
+    promoted.pages[TRACK_PAGE] = (TRACK_PAGE, parse_page(b"<title>Low - Words</title>"))
+    output = words()
+    output.candidates[0].sources.append(
+        ResearchSource(url=TRACK_PAGE, claim="Track listing", target_type="track")
+    )
+    flow, _ = discovery({"research": output, "listening": links})
     await flow.execute(promoted, history)
     assert [track.title for track in promoted.run.results] == ["Words"]
 
@@ -713,3 +725,51 @@ def test_salvage_survives_a_screening_failure(monkeypatch: pytest.MonkeyPatch) -
     _record_failure(state, RuntimeError("boom"))
 
     assert [track.title for track in state.run.unverified_leads] == ["Words"]
+
+
+def test_previously_shown_leads_share_one_upgrade_slot() -> None:
+    state = run_state()
+    words_url = TRACK_PAGE
+    other_url = "https://low.bandcamp.com/track/other"
+    words_track = candidate_track(
+        candidate(
+            artist="Low",
+            title="Words",
+            sources=[
+                ResearchSource(url=words_url, claim="Track listing", target_type="track"),
+            ],
+        ),
+        set(),
+    )
+    other_track = candidate_track(
+        candidate(
+            artist="Low",
+            title="Other",
+            sources=[
+                ResearchSource(url=other_url, claim="Track listing", target_type="track"),
+            ],
+        ),
+        set(),
+    )
+    prior = DiscoveryRun(
+        session_id=uuid4(),
+        input=DiscoveryRunInput(),
+        status="completed",
+        unverified_leads=[
+            DiscoveryTrack(artist="Low", title="Words"),
+            DiscoveryTrack(artist="Low", title="Other"),
+        ],
+    )
+    state.exclusions = exclusions_from_history(RunHistory([prior], prior.unverified_leads))
+    state.pages[words_url] = (words_url, parse_page(b"<title>Low - Words</title>"))
+    state.pages[other_url] = (other_url, parse_page(b"<title>Low - Other</title>"))
+
+    assert state.history_rejection(words_track, "record_candidate") is None
+    assert state.history_rejection(words_track, "final_verification") is None
+    assert state.history_rejection(other_track, "record_candidate") == (
+        "Previously shown lead: upgrade slot used"
+    )
+    assert (
+        state.history_rejection(DiscoveryTrack(artist="Low", title="New"), "record_candidate")
+        is None
+    )

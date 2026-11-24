@@ -1,3 +1,4 @@
+from mixhound.services.exclusions import Exclusions, history_key
 from mixhound.services.ports import CatalogRecording
 from mixhound.tools.catalog import describe_recording
 from mixhound.tools.deps import MAX_DESCRIBED
@@ -36,3 +37,17 @@ async def test_describe_stops_at_its_cap() -> None:
 
     assert "limit reached" in await describe_recording(context(deps), "A", "B")
     assert len(catalog.calls) == MAX_DESCRIBED
+
+
+async def test_describe_skips_a_shown_cover_before_catalog_io() -> None:
+    catalog = FakeCatalog()
+    deps = tool_deps(catalog=catalog)
+    key = history_key("Low", "Words")
+    deps.state.exclusions = Exclusions(prior_keys=frozenset({key}), upgrade_keys=frozenset({key}))
+
+    result = await describe_recording(context(deps), "Low", "Words (Cover)")
+
+    assert "Previously shown" in result
+    assert not catalog.calls
+    await describe_recording(context(deps), "Low", "Words", "live")
+    assert len(catalog.calls) == 1

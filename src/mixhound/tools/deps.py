@@ -54,6 +54,7 @@ class ToolDeps:
     started: float = field(default_factory=time.monotonic)
     # Candidate notes by recording key; their order numbers them from 1.
     notes: dict[str, ResearchCandidate] = field(default_factory=dict)
+    reused_handles: set[str] = field(default_factory=set)
     calls: Counter[str] = field(default_factory=Counter)
     # Every executed tool call and the characters its result added to the history, by tool.
     tool_calls: Counter[str] = field(default_factory=Counter)
