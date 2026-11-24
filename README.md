@@ -13,6 +13,26 @@ uv run poe check
 
 Configuration is read from `MIXHOUND_*` environment variables and `.env`; see `.env.example`.
 
+### Develop against a Deadwax checkout
+
+Use the adjacent `../deadwax` checkout or set `DEADWAX_SOURCE` to another local checkout.
+The script installs that checkout's current commit into the Mixhound environment.
+
+```bash
+./scripts/install-dev-deadwax.sh
+uv run --no-sync poe -e simple serve
+uv run --no-sync poe -e simple check
+```
+
+Rerun the script after committing changes in Deadwax. Use `uv run --no-sync`
+and Poe's `-e simple` so the development environment keeps that commit. Running
+`uv sync --locked --all-groups` restores the release dependency. If you reinstall
+Mixtable's launch agent with `MIXHOUND_SOURCE`, run this script after the installer
+and restart the service.
+
+Docker and CI use the Deadwax tag in `pyproject.toml` and `uv.lock`. Update the
+release pin when cutting a Mixhound release that needs a newer Deadwax tag.
+
 ## Docker
 
 ```bash
