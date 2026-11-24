@@ -6,7 +6,6 @@ from mixhound.models.domain import (
 )
 from mixhound.models.research import ResearchOutput, ResearchSource
 from mixhound.services.agentic import (
-    DelegateLimits,
     delegate_limits,
 )
 from mixhound.services.audio import AudioAnalyzer
@@ -19,7 +18,7 @@ from mixhound.services.ports import (
     CatalogRelation,
     CatalogSource,
 )
-from mixhound.services.research import ResearchError
+from mixhound.services.research import DelegateLimits, ResearchError
 from mixhound.services.run_state import LlmUsage, RunCancelledError
 from tests.fakes import FakeCatalog, FakeDecoder, FakeFetch
 from tests.support.agentic import CODEINE, LOW, REVIEW, SWANS, leads, reference, workspace

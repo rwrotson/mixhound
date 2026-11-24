@@ -49,7 +49,7 @@ class DiscoverySettings(Record):
     # A pydantic-ai model string such as "claude-code:sonnet"; None uses the configured default.
     model: str | None = Field(default=None, pattern=MODEL_PATTERN)
     desired_count: int = Field(default=10, ge=1, le=30)
-    # Candidate ceiling and size of the server's lead pool; time and money are separate.
+    # Deep opts in to experimental four-route retrieval. Time and money are separate.
     depth: Literal["quick", "standard", "deep"] = "standard"
     # Wall-clock limit of the research agent, which the model also sees as a clock.
     minutes: int = Field(default=10, ge=1, le=60)
@@ -198,6 +198,9 @@ class StrategyMetrics(BaseModel):
     candidates: int = 0
     cost_usd: float | None = None
     web_searches: int = 0
+    requests: int = 0
+    new_candidates: int = 0
+    new_sources: int = 0
     failed: str | None = None  # Failure code; None when the strategy answered.
 
 

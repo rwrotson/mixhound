@@ -9,10 +9,13 @@ from mixhound.models.domain import (
     DiscoveryRunInput,
     DiscoverySettings,
 )
+from mixhound.models.research import ResearchPath
+from mixhound.services.deep_pool import DeepPool
 from mixhound.services.exclusions import Exclusions
 from mixhound.services.identity import recording_key
+from mixhound.services.reading import PageText
 from mixhound.services.run_state import RunState
-from mixhound.tools.notes import FINISH_HINT, record_candidate
+from mixhound.tools.notes import FINISH_HINT, record_candidate, record_next_step
 from tests.support.agents import call, context, tool_deps
 from tests.support.factories import candidate
 
@@ -122,3 +125,22 @@ def test_excluded_candidates_are_refused_without_spending_the_cap(
     assert [(item.title, item.reason) for item in deps.state.rejections] == [(title, reason)]
     clean = candidate(artist="Bedhead", title="New", year=None)
     assert record_candidate(context(deps), clean) == "Noted #1 (1 noted)."
+
+
+def test_deep_tools_ingest_opened_page_candidates_and_next_steps_immediately() -> None:
+    deps = tool_deps(agent_call=replace(call(candidates=1), deep_route="free_web"))
+    deps.state.deep_pool = pool = DeepPool()
+    ctx = context(deps)
+    url = "https://radio.example/show"
+    final = "https://radio.example/archive/show"
+    path = ResearchPath(strategy="web", explanation="Radio show", source_url=url)
+    lead = candidate(artist="Courtesy", title="You're Not Alone", discovery_paths=[path])
+
+    assert "matching opened page" in record_candidate(ctx, lead)
+    assert "Open the source page" in record_next_step(ctx, url, "Find other shows by GABI")
+    deps.state.pages[url] = final, PageText((), "Courtesy — You're Not Alone")
+    assert record_candidate(ctx, lead) == "Noted #1 (1 noted)."
+    assert record_next_step(ctx, url, "Find other shows by GABI") == "Next step saved."
+    assert "repeated" in record_next_step(ctx, final, "Find other shows by GABI")
+    assert pool.steps["free_web"] == [(final, "Find other shows by GABI")]
+    assert list(pool.recordings) == [recording_key("Courtesy", "You're Not Alone")]

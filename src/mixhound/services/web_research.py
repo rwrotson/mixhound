@@ -1,6 +1,7 @@
 from uuid import UUID
 
 from mixhound.models.domain import DiscoveryTrack
+from mixhound.services.deep_pool import DEEP_ROUTES
 from mixhound.services.listening import wanted
 from mixhound.services.pages import page_text_matches
 from mixhound.services.run_state import RESEARCH_STAGE, RunState
@@ -39,7 +40,11 @@ def web_metrics(state: RunState) -> dict[str, dict[str, int | float | None]]:
     """Summarize web finds and research actions using the existing tool telemetry."""
     web = catalog = 0
     for label, usage in state.usage.items():
-        if label == RESEARCH_STAGE or label in STRATEGIES:
+        if (
+            label == RESEARCH_STAGE
+            or label in STRATEGIES
+            or label.removesuffix("_extension") in DEEP_ROUTES
+        ):
             web += sum(usage.tool_calls.get(tool, 0) for tool in WEB_TOOLS)
             catalog += sum(usage.tool_calls.get(tool, 0) for tool in CATALOG_TOOLS)
     return {

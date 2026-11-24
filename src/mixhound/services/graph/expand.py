@@ -22,6 +22,7 @@ from mixhound.services.ports import (
     CatalogEntity,
     CatalogEntityFacts,
     CatalogExplorer,
+    CatalogProfile,
     CatalogRecording,
     CatalogUnavailableError,
 )
@@ -53,9 +54,13 @@ class Expansion:
         references: Sequence[DiscoveryReference],
         feedback: Sequence[dict[str, object]],
         sources: Sequence[str],
+        *,
+        profile: CatalogProfile = "standard",
     ) -> None:
         self.graph = Graph()
         self.explorer = explorer
+        self.profile = profile
+        self.deep = profile != "standard"
         self.sources = {source: index for index, source in enumerate(sources)}
         self.attempted: set[str] = set()
         self.answers: list[CatalogEntityFacts] = []
@@ -203,13 +208,18 @@ class Expansion:
     ) -> CatalogEntityFacts | None:
         query = lookup_key(entity)
         loop = asyncio.get_running_loop()
-        end = min(deadline, loop.time() + EXPANSION_SECONDS - self.elapsed)
+        end = min(
+            deadline, loop.time() + EXPANSION_SECONDS * (3 if self.deep else 1) - self.elapsed
+        )
         if explicit:
             quota_used, quota = self.explicit, EXPLICIT_LOOKUPS
         elif negative:
             quota_used, quota = self.negative, self.reserve
         else:
-            quota_used, quota = self.positive, MAX_LOOKUPS - self.reserve - EXPLICIT_LOOKUPS
+            quota_used, quota = (
+                self.positive,
+                MAX_LOOKUPS * (3 if self.deep else 1) - self.reserve - EXPLICIT_LOOKUPS,
+            )
         if (
             self.explorer is None
             or quota_used >= quota
@@ -228,7 +238,7 @@ class Expansion:
         start = loop.time()
         try:
             async with asyncio.timeout_at(end):
-                answer = await self.explorer.explore(entity)
+                answer = await self.explorer.explore(entity, profile=self.profile)
             check()
         except CatalogUnavailableError, TimeoutError:
             return None

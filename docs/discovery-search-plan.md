@@ -1,6 +1,6 @@
 # Discovery search implementation plan
 
-Status: planned. Start with stage 1. Each stage is a separate implementation session and commit handoff. At each handoff, record the checks, results, and any remaining work here. Follow the repository and path-specific agent guides.
+Stage 1 is implemented. Each stage is a separate implementation session and commit handoff. At each handoff, record the checks, results, and any remaining work here. Follow the repository and path-specific agent guides.
 
 ## Goal and baseline
 
@@ -16,6 +16,13 @@ The current catalog expansion has eight extra lookups and 20 seconds shared acro
 - Give free web exploration a quarter of the search-phase time and model budget. Allow it to choose queries, languages, domains, and new directions based on artist names, curators, shows, and scenes found on opened pages. Ingest concrete recordings and next steps as they arrive. Keep source URLs and supporting excerpts and verify the recording mention before using a page as discovery evidence. Use snippets to navigate to pages.
 - Add a Deep catalog exploration profile using the current API. Enable NTS for this profile, request `broadcast`, `mix`, `co_played`, `compilation`, and `alias` where available, and widen `covered_by` for targeted cover exploration. Record versioned recording identities, discovery route, reference, and provenance in a server-side pool capped at 300 unique recordings. Send the model compact batches. Record per-route requests and new candidates.
 - Confirm that two independent routes can produce distinct candidates and that a failed route leaves successful discoveries available. Use the [GABI tracklist](https://www.nts.live/shows/breakfast/episodes/breakfast-gabi-17th-march-2025) as a fixture source for a path from System Olympia or Carla dal Forno to Courtesy's *You're Not Alone*. Keep the [Fango Radio tracklist](https://www.fangoradio.com/shows/161/3150) as a contrasting example of discovery through another scene. Neither fixture requires live requests in unit tests.
+
+### Stage 1 handoff
+
+- Set `depth: deep` to opt in. Free web exploration receives one quarter of the search time, spending cap, and model request allowance, rounded down to whole requests. The three guided routes each get an initial allocation. The extension goes to the guided route with the most new recordings, with new sources breaking ties.
+- Deep adds NTS to the configured catalog sources, requests the expanded relations from the pinned Deadwax API, and widens `covered_by` for cover requests. The run-local pool holds up to 300 unique recording identities. Route metrics include model requests, new recordings, new source URLs, and failures. The run trace records provenance and next steps.
+- `uv run poe check` passed with 820 offline tests and 95.08% branch-enabled coverage. Ruff, all eight import contracts, and mypy passed. The NTS and Fango Radio fixtures cover distinct route discoveries, a failed route, and rejection of snippet-only evidence.
+- Live model and catalog runs were skipped. Measure retrieval quality in stage 5. Persistence across runs and replacement after verification remain stage 2 work.
 
 ## 2. Follow-up and candidate verification in Mixhound
 

@@ -19,6 +19,7 @@ from mixhound.services.ports import (
     CatalogEntityFacts,
     CatalogId,
     CatalogListeners,
+    CatalogProfile,
     CatalogRecording,
     CatalogRelation,
     CatalogSimilarity,
@@ -235,7 +236,9 @@ class Explorer:
         self.answers = answers
         self.calls: list[str] = []
 
-    async def explore(self, entity: CatalogEntity) -> CatalogEntityFacts | None:
+    async def explore(
+        self, entity: CatalogEntity, *, profile: CatalogProfile = "standard"
+    ) -> CatalogEntityFacts | None:
         self.calls.append(entity.name)
         if entity.name == "error":
             raise CatalogUnavailableError("offline")

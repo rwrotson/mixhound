@@ -1,5 +1,6 @@
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
+from functools import partial
 from pathlib import Path
 from typing import Protocol
 from urllib.parse import urlsplit
@@ -48,6 +49,7 @@ from mixhound.services.ports import (
     CatalogLink,
     CatalogListeners,
     CatalogPage,
+    CatalogProfile,
     CatalogRecording,
     CatalogRelation,
     CatalogSimilarity,
@@ -138,6 +140,32 @@ REFERENCE_RELATIONS = (
     RelationLimit(kind=RelationKind.SIMILAR, target=EntityType.ARTIST, per_source=8),
     RelationLimit(kind=RelationKind.SIMILAR_ARTIST_RECORDING, per_source=16),
 )
+DEEP_RELATIONS = tuple(
+    RelationLimit(kind=kind, per_source=limit)
+    for kind, limit in (
+        (RelationKind.BROADCAST, 6),
+        (RelationKind.MIX, 6),
+        (RelationKind.CO_PLAYED, 16),
+        (RelationKind.COMPILATION, 8),
+        (RelationKind.ALIAS, 8),
+        (RelationKind.COVERED_BY, 3),
+    )
+)
+
+
+def _deep_relations(base: tuple[RelationLimit, ...], *, covers: bool) -> tuple[RelationLimit, ...]:
+    kinds = {item.kind for item in DEEP_RELATIONS}
+    return (
+        *(item for item in base if item.kind not in kinds),
+        *(
+            RelationLimit(kind=item.kind, per_source=15)
+            if covers and item.kind is RelationKind.COVERED_BY
+            else item
+            for item in DEEP_RELATIONS
+        ),
+    )
+
+
 ARTIST_RELATIONS = (
     RelationLimit(kind=RelationKind.SIMILAR, target=EntityType.ARTIST, per_source=8),
     RelationLimit(kind=RelationKind.MEMBER, target=EntityType.ARTIST, per_source=6),
@@ -209,11 +237,20 @@ async def open_catalog(
             bool(settings.youtube_api_key),
             bool(settings.spotify_client_id and settings.spotify_client_secret),
         )
+        deep_sources = tuple(
+            dict.fromkeys(
+                (*(DEFAULT_SOURCES if settings.sources is None else settings.sources), "nts")
+            )
+        )
         yield DeadwaxCatalog(
             client,
             fresh=fresh,
             cache=cache if settings.cache_enabled else None,
             signature=signature,
+            deep_lookups=(
+                partial(client.lookup, include=deep_sources),
+                partial(fresh.lookup, include=deep_sources),
+            ),
         )
 
 
@@ -244,6 +281,9 @@ def _entity_query(entity: CatalogEntity) -> Query | None:
             return None
 
 
+type DossierCall = Callable[[Request], Awaitable[Dossier]]
+
+
 class DossierLookup(Protocol):
     """The catalog client's lookup operation."""
 
@@ -262,23 +302,34 @@ class DeadwaxCatalog:
         fresh: DossierLookup | None = None,
         cache: Cache | None = None,
         signature: str = "",
+        deep_lookups: tuple[DossierCall, DossierCall] | None = None,
     ) -> None:
         self.client = client
         self.fresh = fresh
         self.cache = cache
         self.signature = signature
+        self.deep_lookups = deep_lookups
 
     async def reference(
-        self, artist: str, title: str, *, version: str | None = None, isrc: str | None = None
+        self,
+        artist: str,
+        title: str,
+        *,
+        version: str | None = None,
+        isrc: str | None = None,
+        profile: CatalogProfile = "standard",
     ) -> CatalogRecording | None:
         """Return identity, tags, leads and previews of a reference, or None when unknown."""
+        deep = profile != "standard"
         request = Request(
             query=_query(artist, title, version, isrc),
             facets=REFERENCE_FACETS,
             tags_per_source=TAGS_PER_SOURCE,
-            relations=REFERENCE_RELATIONS,
+            relations=_deep_relations(REFERENCE_RELATIONS, covers=profile == "deep_covers")
+            if deep
+            else REFERENCE_RELATIONS,
         )
-        return await self._recording_lookup(request)
+        return await self._recording_lookup(request, deep=deep)
 
     async def candidate(
         self, artist: str, title: str, *, version: str | None = None, isrc: str | None = None
@@ -297,29 +348,38 @@ class DeadwaxCatalog:
         request = Request(query=UnresolvedQuery(url=url), facets=LINK_FACETS)
         return await self._recording_lookup(request)
 
-    async def explore(self, entity: CatalogEntity) -> CatalogEntityFacts | None:
+    async def explore(
+        self, entity: CatalogEntity, *, profile: CatalogProfile = "standard"
+    ) -> CatalogEntityFacts | None:
         """Fetch bounded evidence for a single entity, preserving its record kind."""
         query = _entity_query(entity)
         if query is None:
             return None
+        deep = profile != "standard"
+        relations = EXPLORATION_RELATIONS[entity.kind]
         result = await self._lookup(
             Request(
                 query=query,
                 facets=ENTITY_FACETS,
                 tags_per_source=TAGS_PER_SOURCE,
-                relations=EXPLORATION_RELATIONS[entity.kind],
-            )
+                relations=_deep_relations(relations, covers=profile == "deep_covers")
+                if deep
+                else relations,
+            ),
+            deep=deep,
         )
         facts = _entity_facts(result) if result is not None else None
         return facts if facts is not None and facts.entity.kind is entity.kind else None
 
-    async def _recording_lookup(self, request: Request) -> CatalogRecording | None:
-        result = await self._lookup(request)
+    async def _recording_lookup(
+        self, request: Request, *, deep: bool = False
+    ) -> CatalogRecording | None:
+        result = await self._lookup(request, deep=deep)
         return recording(result) if result is not None else None
 
-    async def _lookup(self, request: Request) -> Dossier | None:
+    async def _lookup(self, request: Request, *, deep: bool = False) -> Dossier | None:
         try:
-            dossier = await self._request(request)
+            dossier = await self._request(request, deep=deep)
         except DeadwaxError as failure:
             raise CatalogUnavailableError(str(failure)) from failure
         for problem in dossier.errors:
@@ -338,10 +398,13 @@ class DeadwaxCatalog:
             return None
         return dossier
 
-    async def _request(self, request: Request) -> Dossier:
+    async def _request(self, request: Request, *, deep: bool = False) -> Dossier:
         client = self.fresh if refreshing() and self.fresh is not None else self.client
+        lookup: DossierCall = client.lookup
+        if deep and self.deep_lookups is not None:
+            lookup = self.deep_lookups[int(refreshing())]
         if self.cache is None:
-            return await client.lookup(request)
+            return await lookup(request)
         private = False
         if isinstance(request.query, UnresolvedQuery):
             url = urlsplit(request.query.url)
@@ -349,10 +412,11 @@ class DeadwaxCatalog:
         space = CacheSpace("deadwax-v0.2-dossier-v1", None, private=private)
         key = fingerprint(
             self.signature,
+            *(("deep-nts-v1",) if deep else ()),
             request.model_dump(mode="json", exclude={"facets"}),
             sorted(request.facets) if request.facets is not None else None,
         )
-        return await remember(self.cache, space, key, lambda: client.lookup(request), DOSSIER)
+        return await remember(self.cache, space, key, lambda: lookup(request), DOSSIER)
 
 
 def recording(dossier: Dossier) -> CatalogRecording | None:

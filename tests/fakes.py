@@ -17,6 +17,7 @@ from mixhound.services.ports import (
     JSON,
     PAGE_BYTES,
     Accept,
+    CatalogProfile,
     CatalogRecording,
     CatalogUnavailableError,
     FetchError,
@@ -86,9 +87,17 @@ class FakeCatalog:
         return self.recordings.get((artist, title))
 
     async def reference(
-        self, artist: str, title: str, *, version: str | None = None, isrc: str | None = None
+        self,
+        artist: str,
+        title: str,
+        *,
+        version: str | None = None,
+        isrc: str | None = None,
+        profile: CatalogProfile = "standard",
     ) -> CatalogRecording | None:
-        return await self._answer("reference", artist, title, version, isrc)
+        return await self._answer(
+            "reference" if profile == "standard" else profile, artist, title, version, isrc
+        )
 
     async def candidate(
         self, artist: str, title: str, *, version: str | None = None, isrc: str | None = None

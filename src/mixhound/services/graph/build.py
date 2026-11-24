@@ -383,7 +383,7 @@ def import_facts(graph: Graph, root: str, facts: CatalogEntityFacts) -> None:
         facts.relations,
         key=lambda row: (
             row.kind in SIMILAR,
-            row.kind not in {"appears_on", "compilation"},
+            row.kind not in {"appears_on", "compilation", "co_played"},
             row.kind,
             lookup_key(row.target),
         ),

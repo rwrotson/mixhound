@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import re
 from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass, field
 from uuid import UUID
@@ -10,6 +11,7 @@ from mixhound.models.research import ResearchCandidate, ResearchOutput
 from mixhound.services.audio import AudioMatcher
 from mixhound.services.budgets import DEPTH_BUDGETS
 from mixhound.services.context import StrategyShare, build_context
+from mixhound.services.deep_pool import POOL_LIMIT
 from mixhound.services.evidence import candidate_key, has_sonic_evidence, research_result
 from mixhound.services.evidence.covers import catalog_cover_url, needs_cover_evidence
 from mixhound.services.exclusions import Exclusions, metadata_key
@@ -19,9 +21,9 @@ from mixhound.services.graph.feedback import apply_feedback
 from mixhound.services.graph.rank import rank
 from mixhound.services.graph.traits import aggregate_traits, page_traits
 from mixhound.services.identity import canonical_name, normalize, recording_key
-from mixhound.services.ports import CatalogLead, CatalogRecording, CatalogSource
+from mixhound.services.ports import CatalogLead, CatalogProfile, CatalogRecording, CatalogSource
 from mixhound.services.preparation import Preparation, ReferenceFacts, lead_artists
-from mixhound.services.research import ResearchError, ResearchSteps
+from mixhound.services.research import DelegateLimits, ResearchError, ResearchSteps
 from mixhound.services.research_reuse import prior_candidates
 from mixhound.services.run_state import RunState
 from mixhound.services.run_trace import observe
@@ -97,14 +99,6 @@ class DelegateReport:
     partial: bool = False
 
 
-@dataclass(frozen=True)
-class DelegateLimits:
-    """Time and money a delegated research may spend."""
-
-    seconds: float
-    max_usd: float
-
-
 def delegated_cost(state: RunState) -> float:
     """Estimated cost of the strategy researches that finished so far."""
     return sum(state.usage[name].cost_usd or 0.0 for name in STRATEGIES if name in state.usage)
@@ -158,11 +152,22 @@ class AgenticWorkspace:
         references = seed_order(state.run.input)
         positive = [ref for ref in references if ref.polarity == "positive"][:MAX_SEED_REFERENCES]
         self.seed_ids = {ref.id for ref in positive}
+        self.deep = state.run.input.settings.depth == "deep"
+        covers = re.search(
+            r"\b(?:covers?|кавер\w*)\b",
+            f"{state.run.input.instructions} {state.run.input.message}",
+            re.IGNORECASE,
+        )
+        self.catalog_profile: CatalogProfile = "standard"
+        if self.deep:
+            self.catalog_profile = "deep_covers" if covers else "deep"
+        self.tracklists: list[dict[str, str]] = []
         self.expansion = Expansion(
             self.seeder.explorer,
             [*positive, *(ref for ref in references if ref.polarity == "negative")],
             state.run.input.feedback,
             self.seeder.sources,
+            profile=self.catalog_profile,
         )
         state.observed_graph = self.expansion.graph
         self._legacy: list[tuple[DiscoveryReference, list[list[CatalogLead]]]] = []
@@ -267,7 +272,7 @@ class AgenticWorkspace:
         graph = self.expansion.graph
         aggregate_traits(graph)
         pool = LeadPool(self.state.run.input, self.exclusions)
-        size = DEPTH_BUDGETS[self.state.run.input.settings.depth].pool
+        size = POOL_LIMIT if self.deep else DEPTH_BUDGETS[self.state.run.input.settings.depth].pool
         references = {str(ref.id): ref for ref in self.references}
         lastfm = 0
         apply_feedback(graph, self.state.run.input.feedback)
@@ -371,7 +376,11 @@ class AgenticWorkspace:
             if known is not None:
                 return known
             self.state.check()
-            found = await self.seeder.lookup(reference, catalog=not self.state.catalog_down)
+            found = await self.seeder.lookup(
+                reference,
+                catalog=self.deep or not self.state.catalog_down,
+                profile=self.catalog_profile,
+            )
             self.state.catalog_down = self.state.catalog_down or found.catalog_down
             self.preparation.facts[reference.id] = found.facts
             old = {
@@ -409,6 +418,7 @@ class AgenticWorkspace:
                     )
                 ):
                     await bootstrap(reference)
+            self._collect_tracklists(reference, found.recording)
             self._refresh_pool()
             leads = [
                 item
@@ -428,6 +438,28 @@ class AgenticWorkspace:
             )
             self._reports[reference.id] = report
             return report
+
+    def _collect_tracklists(
+        self, reference: DiscoveryReference, recording: CatalogRecording | None
+    ) -> None:
+        if not self.deep or reference.id not in self.seed_ids or recording is None:
+            return
+        facts = recording.entity_facts
+        if facts is None:
+            return
+        for relation in facts.relations:
+            if relation.kind in {"broadcast", "mix", "compilation", "co_played"}:
+                for url in dict.fromkeys(
+                    (relation.target.url, *(source.url for source in relation.sources))
+                ):
+                    if url and url.startswith(("https://", "http://")):
+                        row = {
+                            "reference": str(reference.id),
+                            "url": url,
+                            "name": relation.target.name,
+                        }
+                        if row not in self.tracklists:
+                            self.tracklists.append(row)
 
     async def verify(self, candidates: list[ResearchCandidate]) -> list[CandidateReport]:
         """Confirm candidates as the server will: catalogs, source pages and audio.
@@ -514,9 +546,7 @@ class AgenticWorkspace:
         self._started.add(strategy)
         prompt = self.strategy_prompt(strategy, profile, brief)
         try:
-            output = await self.steps.delegate(
-                self.state, strategy, prompt, limits.seconds, limits.max_usd
-            )
+            output = await self.steps.delegate(self.state, strategy, prompt, limits)
         except ResearchError as error:
             self.state.check()
             log.warning(

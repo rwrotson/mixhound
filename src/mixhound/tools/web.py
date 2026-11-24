@@ -91,7 +91,12 @@ async def fetch_page(ctx: RunContext[ToolDeps], url: str, focus: list[str] | Non
         deps.state.ingest_graph_page(final_url, text)
     condenser = deps.toolbox.condenser
     # Only researching calls: the helpers read few pages and need them as they are.
-    if deps.call.notes and condenser is not None and len(text) > condenser.threshold:
+    if (
+        deps.call.notes
+        and not deps.call.deep_route
+        and condenser is not None
+        and len(text) > condenser.threshold
+    ):
         key = (final_url, text)
         condensed = deps.state.condensed.get(key)
         if condensed is None:

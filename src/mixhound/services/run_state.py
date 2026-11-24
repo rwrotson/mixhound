@@ -15,6 +15,7 @@ from mixhound.models.domain import (
 from mixhound.models.investigation_research import InvestigationResearch, ResearchStage
 from mixhound.models.research import ResearchCandidate, ResearchOutput
 from mixhound.models.state import RunProgress
+from mixhound.services.deep_pool import DeepPool
 from mixhound.services.errors import MixhoundError
 from mixhound.services.evidence import Rejection
 from mixhound.services.exclusions import NO_EXCLUSIONS, Exclusions, identity_keys
@@ -173,6 +174,7 @@ class RunState:
     stopped: tuple[str, str] | None = None
     # The candidate pool, which a research cut off before any note falls back to.
     pool: list[dict[str, object]] = field(default_factory=list)
+    deep_pool: DeepPool | None = None
     # The results under verification, which a later failure still keeps as unverified leads.
     salvage: DiscoveryResearchResult | None = None
 

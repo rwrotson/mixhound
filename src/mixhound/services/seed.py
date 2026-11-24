@@ -9,6 +9,7 @@ from mixhound.services.identity import canonical_name, normalize, recording_key
 from mixhound.services.ports import (
     CatalogExplorer,
     CatalogLead,
+    CatalogProfile,
     CatalogRecording,
     CatalogUnavailableError,
     LeadGroup,
@@ -112,7 +113,11 @@ class Seeder:
         return None
 
     async def lookup(
-        self, reference: DiscoveryReference, *, catalog: bool = True
+        self,
+        reference: DiscoveryReference,
+        *,
+        catalog: bool = True,
+        profile: CatalogProfile = "standard",
     ) -> ReferenceLookup:
         """Look one reference up and measure its audio; `catalog=False` skips a down catalog."""
         facts = ReferenceFacts()
@@ -121,7 +126,10 @@ class Seeder:
         if catalog:
             try:
                 found = await self.catalog.reference(
-                    reference.artist, reference.title, version=reference.version_qualifier
+                    reference.artist,
+                    reference.title,
+                    version=reference.version_qualifier,
+                    profile=profile,
                 )
             except CatalogUnavailableError as error:
                 log.warning("seed_catalog_unavailable error=%s", error)

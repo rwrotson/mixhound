@@ -808,3 +808,45 @@ async def test_real_client_runs_offline_over_a_mock_transport(tmp_path: Path) ->
 async def test_open_catalog_opens_one_client(tmp_path: Path) -> None:
     async with open_catalog(DeadwaxSettings(cache_enabled=False), tmp_path) as opened:
         assert isinstance(opened.client, Deadwax)
+
+
+async def test_deep_catalog_enables_nts_and_widens_cover_lookup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list[tuple[Request, tuple[str, ...] | None]] = []
+    response = dossier()
+
+    async def lookup(
+        _client: Deadwax, request: Request, *, include: tuple[str, ...] | None = None
+    ) -> Dossier:
+        calls.append((request, include))
+        return response
+
+    monkeypatch.setattr(Deadwax, "lookup", lookup)
+    async with open_catalog(
+        DeadwaxSettings(sources=["musicbrainz"]), tmp_path, MemoryCache()
+    ) as catalog:
+        await catalog.reference("Radiohead", "Reckoner")
+        await catalog.reference("Radiohead", "Reckoner", profile="deep")
+        await catalog.reference("Radiohead", "Reckoner", profile="deep")
+        await catalog.reference("Radiohead", "Reckoner", profile="deep_covers")
+        with run_reuse(None, refresh=True, hit=lambda _: None):
+            await catalog.explore(
+                CatalogEntity(CatalogEntityType.ARTIST, "Radiohead"), profile="deep"
+            )
+
+    assert len(calls) == 4
+    assert calls[0][1] is None
+    assert all(sources == ("musicbrainz", "nts") for _, sources in calls[1:])
+    profiles = [
+        {limit.kind: limit.per_source for limit in request.relations or ()} for request, _ in calls
+    ]
+    assert RelationKind.CO_PLAYED not in profiles[0]
+    assert {
+        RelationKind.CO_PLAYED,
+        RelationKind.BROADCAST,
+        RelationKind.MIX,
+        RelationKind.COMPILATION,
+        RelationKind.ALIAS,
+    } <= profiles[1].keys()
+    assert profiles[2][RelationKind.COVERED_BY] > profiles[1][RelationKind.COVERED_BY]

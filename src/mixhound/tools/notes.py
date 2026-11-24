@@ -1,4 +1,5 @@
 from pydantic_ai import RunContext
+from pydantic_ai.tools import ToolDefinition
 
 from mixhound.models.research import ResearchCandidate
 from mixhound.services.budgets import may_finish
@@ -24,6 +25,34 @@ def record_candidate(ctx: RunContext[ToolDeps], candidate: ResearchCandidate) ->
     return reply
 
 
+async def prepare_next_step(
+    ctx: RunContext[ToolDeps], tool: ToolDefinition
+) -> ToolDefinition | None:
+    """Expose next-step recording to the experimental routes."""
+    return tool if ctx.deps.call.deep_route else None
+
+
+def record_next_step(ctx: RunContext[ToolDeps], url: str, step: str) -> str:
+    """Save a concrete next query or direction from a page you opened."""
+    deps = ctx.deps
+    deps.state.check()
+    opened = deps.state.pages.get(url)
+    if opened is None and not any(final == url for final, _ in deps.state.pages.values()):
+        return "Open the source page before recording a next step."
+    pool, route = deps.state.deep_pool, deps.call.deep_route
+    if pool is not None and route and pool.next_step(route, opened[0] if opened else url, step):
+        return "Next step saved."
+    return "Next step was empty, repeated, or over the limit."
+
+
+def _admit(deps: ToolDeps, candidate: ResearchCandidate) -> ResearchCandidate | None:
+    pool, route = deps.state.deep_pool, deps.call.deep_route
+    if pool is None or route is None:
+        return candidate
+    refs = {str(ref.id) for ref in deps.state.run.input.references}
+    return pool.candidate(route, candidate, deps.state.pages, refs)
+
+
 def note_candidate(deps: ToolDeps, candidate: ResearchCandidate) -> tuple[str, bool]:
     """Record either fresh or reused evidence using the same limits and filters."""
     run_input = deps.state.run.input
@@ -36,11 +65,16 @@ def note_candidate(deps: ToolDeps, candidate: ResearchCandidate) -> tuple[str, b
         deps.state.rejections.append(Rejection(track.artist, track.title, reason, "dropped"))
         return f"Not noted: {reason}; the server never shows it. Look elsewhere.", False
     key = candidate_key(candidate)
+    if key not in deps.notes and not deps.room("record_candidate"):
+        return "Candidate limit reached; stop researching and answer.", False
+    admitted = _admit(deps, candidate)
+    if admitted is None:
+        return "A matching opened page is required, or the discovery pool is full.", False
+    candidate = admitted
     if key in deps.notes:
         deps.notes[key] = candidate
         return f"Updated #{list(deps.notes).index(key) + 1}.", True
-    if not deps.take("record_candidate"):
-        return "Candidate limit reached; stop researching and answer.", False
+    deps.take("record_candidate")
     deps.notes[key] = candidate
     deps.report()
     reply = f"Noted #{len(deps.notes)} ({len(deps.notes)} noted)."

@@ -16,6 +16,7 @@ from mixhound.services.agentic import ORCHESTRATION_NOTE, AgenticWorkspace, RunS
 from mixhound.services.audio import AudioMatcher
 from mixhound.services.budgets import DEPTH_BUDGETS
 from mixhound.services.context import build_context, exclusions_from_history, research_target
+from mixhound.services.deep_search import DeepSearch
 from mixhound.services.evidence import (
     Rejection,
     ResearchEvidenceError,
@@ -97,7 +98,10 @@ class DiscoveryExecutor:
                 prompt, exclusions = build_context(run, history)
             with state.enter(RESEARCH_STAGE):
                 output = await _salvaging(
-                    state, self._orchestrate(state, prompt + ORCHESTRATION_NOTE, workspace)
+                    state,
+                    DeepSearch(workspace).run()
+                    if workspace.deep
+                    else self._orchestrate(state, prompt + ORCHESTRATION_NOTE, workspace),
                 )
             await self._finalize(state, output, workspace, exclusions)
         finally:
@@ -286,7 +290,11 @@ def _finish(state: RunState) -> dict[str, object]:
         "answer": state.answers.get("research", ""),
         "followup_answer": state.answers.get("listening", ""),
     }
-    strategy_answers = {name: state.answers[name] for name in STRATEGIES if name in state.answers}
+    strategy_answers = {
+        name: state.answers[name]
+        for name in dict.fromkeys((*STRATEGIES, *state.metrics.strategies))
+        if name in state.answers
+    }
     if strategy_answers:
         diagnostic["strategy_answers"] = strategy_answers
     if state.notes:

@@ -230,11 +230,20 @@ class CatalogUnavailableError(MixhoundError):
     """The track catalog cannot answer at all, as opposed to not knowing a recording."""
 
 
+type CatalogProfile = Literal["standard", "deep", "deep_covers"]
+
+
 class TrackCatalog(Protocol):
     """Looks up one recording per call, asking only for the data a stage needs."""
 
     async def reference(
-        self, artist: str, title: str, *, version: str | None = None, isrc: str | None = None
+        self,
+        artist: str,
+        title: str,
+        *,
+        version: str | None = None,
+        isrc: str | None = None,
+        profile: CatalogProfile = "standard",
     ) -> CatalogRecording | None:
         """Return identity, tags, leads and previews of a reference, or None when unknown."""
         ...
@@ -253,7 +262,9 @@ class TrackCatalog(Protocol):
 class CatalogExplorer(Protocol):
     """Looks up one artist, label, release, or recording with bounded relation fan-out."""
 
-    async def explore(self, entity: CatalogEntity) -> CatalogEntityFacts | None:
+    async def explore(
+        self, entity: CatalogEntity, *, profile: CatalogProfile = "standard"
+    ) -> CatalogEntityFacts | None:
         """Return evidence for one entity, without recursively following its relations."""
         ...
 

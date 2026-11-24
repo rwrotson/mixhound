@@ -21,6 +21,7 @@ from mixhound.models.research import (
 )
 from mixhound.services.budgets import DEPTH_BUDGETS, HELPER_REQUESTS
 from mixhound.services.context import research_target
+from mixhound.services.deep_pool import DEEP_ROUTES
 from mixhound.services.errors import MixhoundError
 from mixhound.services.evidence import noted_output
 from mixhound.services.evidence.covers import catalog_cover_url, needs_cover_evidence
@@ -82,6 +83,16 @@ class AgentCall:
     target: int = 0
     min_searches: int = 0
     max_tokens: int | None = None
+    deep_route: str | None = None
+
+
+@dataclass(frozen=True)
+class DelegateLimits:
+    """Time, spending and optional request limits for a delegated search."""
+
+    seconds: float
+    max_usd: float
+    requests: int | None = None
 
 
 class ResearchError(MixhoundError):
@@ -211,12 +222,28 @@ class ResearchSteps:
         return partial
 
     async def delegate(
-        self, state: RunState, name: str, prompt: str, seconds: float, max_usd: float
+        self, state: RunState, name: str, prompt: str, limits: DelegateLimits
     ) -> ResearchOutput:
         """Run a delegated strategy and keep its interim notes if it is cut off."""
         call = replace(
-            self._research_call(state, name, strategy=True), seconds=seconds, max_usd=max_usd
+            self._research_call(state, name, strategy=True),
+            seconds=limits.seconds,
+            max_usd=limits.max_usd,
         )
+        if limits.requests is not None:
+            call = replace(
+                call,
+                requests=limits.requests,
+                candidates=DEPTH_BUDGETS["deep"].candidates // len(DEEP_ROUTES),
+                deep_route=name.removesuffix("_extension"),
+                instructions=call.instructions
+                + (
+                    "\nUse the assigned retrieval route. Note concrete recordings as you encounter "
+                    "them. For web discovery use a web discovery path with the opened page URL "
+                    "where the artist and recording are named together. Record new directions "
+                    "from opened pages with record_next_step."
+                ),
+            )
         metrics = state.metrics.strategies[name] = StrategyMetrics()
         started = time.monotonic()
         try:
@@ -241,6 +268,7 @@ class ResearchSteps:
             if usage is not None:
                 metrics.cost_usd = usage.cost_usd
                 metrics.web_searches = usage.web_searches
+                metrics.requests = usage.turns
         metrics.candidates = len(output.candidates)
         state.record_stage(name, output, complete=metrics.failed is None)
         return output

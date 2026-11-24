@@ -1,5 +1,6 @@
 import asyncio
 from collections.abc import Awaitable, Callable
+from pathlib import Path
 from uuid import uuid4
 
 import pytest
@@ -9,6 +10,7 @@ from mixhound.infrastructure.cache import MemoryCache
 from mixhound.infrastructure.skills import load_catalog
 from mixhound.memory.context import RunHistory
 from mixhound.models.domain import (
+    DiscoveryReference,
     DiscoveryResearchResult,
     DiscoveryRun,
     DiscoveryRunInput,
@@ -25,7 +27,7 @@ from mixhound.models.research import (
 )
 from mixhound.models.responses import RunOut
 from mixhound.models.scoring import ScoringWeights
-from mixhound.services.agentic import ORCHESTRATION_NOTE, AgenticWorkspace, DelegateLimits
+from mixhound.services.agentic import ORCHESTRATION_NOTE, AgenticWorkspace
 from mixhound.services.audio import AudioMatcher
 from mixhound.services.context import exclusions_from_history
 from mixhound.services.discovery import DiscoveryExecutor, _record_failure
@@ -33,9 +35,18 @@ from mixhound.services.evidence import ResearchEvidenceError, candidate_track
 from mixhound.services.graph.build import RECORDING, admit, connects
 from mixhound.services.graph.model import Evidence, Seed
 from mixhound.services.pages import PageInspector
-from mixhound.services.ports import CatalogEntity, CatalogId, CatalogPage, CatalogRecording
-from mixhound.services.reading import parse_page
-from mixhound.services.research import ResearchError, ResearchSteps
+from mixhound.services.ports import (
+    CatalogEntity,
+    CatalogEntityFacts,
+    CatalogEntityType,
+    CatalogId,
+    CatalogPage,
+    CatalogRecording,
+    CatalogRelation,
+    CatalogSource,
+)
+from mixhound.services.reading import PageText, parse_page
+from mixhound.services.research import DelegateLimits, ResearchError, ResearchSteps
 from mixhound.services.run_state import STAGE_ORDER, LlmUsage, RunState
 from mixhound.services.run_trace import RunTrace, TraceEvent, trace_scope
 from mixhound.services.seed import Seeder
@@ -772,4 +783,116 @@ def test_previously_shown_leads_share_one_upgrade_slot() -> None:
     assert (
         state.history_rejection(DiscoveryTrack(artist="Low", title="New"), "record_candidate")
         is None
+    )
+
+
+async def test_deep_routes_keep_independent_tracklist_discoveries() -> None:
+    gabi = "https://www.nts.live/shows/breakfast/episodes/breakfast-gabi-17th-march-2025"
+    fango = "https://www.fangoradio.com/shows/161/3150"
+    reference = DiscoveryReference(
+        kind="manual", artist="Carla dal Forno", title="Summertime Sadness"
+    )
+    ref_id = str(reference.id)
+    state = run_state(depth="deep", minutes=4, max_usd=4.0)
+    state.run.input.references = [reference]
+    state.run.input.instructions = "Find electronic covers."
+    fixtures = Path(__file__).parents[2] / "fixtures" / "deep"
+    for name, url in (("gabi", gabi), ("fango", fango)):
+        state.pages[url] = url, PageText((), (fixtures / f"{name}.txt").read_text())
+
+    courtesy = candidate(
+        artist="Courtesy",
+        title="You're Not Alone",
+        researched=False,
+        closest_reference_ids=[ref_id],
+        discovery_paths=[
+            ResearchPath(strategy="web", explanation="Played with Carla dal Forno", source_url=gabi)
+        ],
+    )
+    fango_lead = candidate(
+        artist="feeo",
+        title="Days pt.1",
+        researched=False,
+        discovery_paths=[
+            ResearchPath(strategy="web", explanation="Played on Aquapolis", source_url=fango)
+        ],
+    )
+    wrong_row = fango_lead.model_copy(update={"artist": "MORGANA"})
+    snippet = fango_lead.model_copy(
+        update={
+            "title": "Only in a snippet",
+            "discovery_paths": [
+                ResearchPath(
+                    strategy="web", explanation="Snippet", source_url="https://example.net/snippet"
+                )
+            ],
+        }
+    )
+    executor, agents = discovery(
+        {
+            "free_web": ResearchOutput(
+                sonic_profile=SonicProfile(), candidates=[fango_lead, wrong_row, snippet]
+            ),
+            "tracklists": ResearchOutput(
+                sonic_profile=SonicProfile(), candidates=[courtesy, fango_lead]
+            ),
+            "credits": ResearchError("timeout"),
+            "sonic_traits": ResearchOutput(sonic_profile=SonicProfile(), candidates=[]),
+            "tracklists_extension": ResearchOutput(sonic_profile=SonicProfile(), candidates=[]),
+        }
+    )
+    catalog = FakeCatalog(
+        {
+            ("Carla dal Forno", "Summertime Sadness"): CatalogRecording(
+                artist="Carla dal Forno",
+                title="Summertime Sadness",
+                confirmed_by=("musicbrainz",),
+                entity_facts=CatalogEntityFacts(
+                    CatalogEntity(RECORDING, "Summertime Sadness", artist="Carla dal Forno"),
+                    (CatalogSource("musicbrainz", None),),
+                    relations=(
+                        CatalogRelation(
+                            "broadcast",
+                            CatalogEntity(
+                                CatalogEntityType.BROADCAST,
+                                "The NTS Breakfast Show w/ GABI",
+                                url=gabi,
+                            ),
+                            "recording",
+                            (CatalogSource("nts", gabi),),
+                        ),
+                    ),
+                ),
+            )
+        }
+    )
+    executor.seeder.catalog = catalog
+
+    diagnostic = await executor.execute(state, HISTORY)
+
+    assert state.run.status == "completed", diagnostic
+    assert {track.artist for track in state.run.unverified_leads} == {"Courtesy", "feeo"}
+    assert [call.label for call, _ in agents.calls] == [
+        "free_web",
+        "tracklists",
+        "credits",
+        "sonic_traits",
+        "tracklists_extension",
+    ]
+    web, _ = agents.calls[0]
+    assert (web.seconds, web.max_usd, web.requests) == (60, 1.0, 42)
+    assert gabi in agents.calls[1][1]
+    assert ref_id in agents.calls[1][1]
+    assert catalog.calls[0][0] == "deep_covers"
+    assert state.metrics.strategies["credits"].failed == "timeout"
+    assert state.metrics.strategies["free_web"].requests == 2
+    assert state.metrics.strategies["free_web"].new_candidates == 1
+    assert state.metrics.strategies["tracklists"].new_candidates == 1
+    assert state.deep_pool is not None
+    origins = {item.artist: item.origins for item in state.deep_pool.recordings.values()}
+    assert any(
+        origin.url == gabi
+        and origin.references == (ref_id,)
+        and "Not Alone" in (origin.excerpt or "")
+        for origin in origins["Courtesy"]
     )

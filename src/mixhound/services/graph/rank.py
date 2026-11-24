@@ -347,9 +347,10 @@ def rank(graph: Graph) -> list[RankedLead]:
         kinds = {kind for _, kind, _ in path}
         group = (
             "label_scene"
-            if kinds & {"label", "label_release", "sublabel", "roster", "scene", "compilation"}
+            if kinds
+            & {"label", "label_release", "sublabel", "roster", "scene", "compilation", "co_played"}
             else "collaborators"
-            if kinds & {"credit", "member", "project", "associated"}
+            if kinds & {"credit", "member", "project", "associated", "alias"}
             else "traits"
         )
         facts = {
