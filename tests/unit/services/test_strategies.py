@@ -1,6 +1,8 @@
 import math
 from typing import Literal
 
+import pytest
+
 from mixhound.models.domain import (
     DiscoveryResearchResult,
     DiscoveryRunInput,
@@ -117,6 +119,24 @@ def test_merge_collapses_duplicates_and_unites_paths() -> None:
         "https://b.example/2",
     }
     assert set(duster.listening_urls) == {"https://youtu.be/one", "https://youtu.be/two"}
+
+
+@pytest.mark.parametrize("claim", ["Release", "Different claim"])
+def test_merge_only_copies_a_quote_for_the_same_claim(claim: str) -> None:
+    primary = candidate("Duster", "Inside Out", 70)
+    secondary = candidate("Duster", "Inside Out", 60)
+    quote = secondary.sources[0]
+    quote.claim, quote.sonic_excerpt = claim, "Dusty guitar"
+    merged, _ = merge_outputs(
+        {
+            "traits": ResearchOutput(sonic_profile=SonicProfile(), candidates=[primary]),
+            "label_scene": ResearchOutput(sonic_profile=SonicProfile(), candidates=[secondary]),
+        }
+    )
+    (source,) = merged.candidates[0].sources
+    assert source.claim == "Release"
+    assert source.sonic_excerpt == ("Dusty guitar" if claim == source.claim else None)
+    assert primary.sources[0].sonic_excerpt is None
 
 
 def test_merge_keeps_a_recording_researched_if_any_strategy_studied_it() -> None:

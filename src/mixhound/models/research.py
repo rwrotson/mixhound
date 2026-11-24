@@ -15,6 +15,10 @@ class ResearchSource(BaseModel):
     target_type: Literal["track", "album", "artist", "review", "other"] = Field(
         description="What the page really is"
     )
+    sonic_excerpt: str | None = Field(
+        default=None,
+        description="Up to 160 characters copied verbatim from the page for this sonic claim",
+    )
 
 
 class ResearchPath(BaseModel):

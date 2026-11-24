@@ -26,6 +26,7 @@ from mixhound.services.evidence import (
     screen_research_result,
     trim_to_target,
 )
+from mixhound.services.evidence.excerpts import sonic_excerpt_report
 from mixhound.services.exclusions import Exclusions
 from mixhound.services.listening import missing_links
 from mixhound.services.research import ResearchError, ResearchSteps
@@ -272,6 +273,8 @@ def _finish(state: RunState) -> dict[str, object]:
         diagnostic["strategy_answers"] = strategy_answers
     if state.notes:
         diagnostic["notes"] = state.notes
+    if run.status == "completed":
+        diagnostic["sonic_excerpts"] = sonic_excerpt_report(run.results, state.pages)
     if run.status == "failed":
         run.failure_message = (
             state.detail[:500] if state.detail else (run.failure_code or "Research failed")

@@ -82,5 +82,8 @@ def record(run: DiscoveryRun, diagnostic: dict[str, Any]) -> None:
     """Attach the run's figures and outline to the current eval case."""
     for name, figure in metrics(run).items():
         increment_eval_metric(name, figure)
+    if (excerpts := diagnostic.get("sonic_excerpts")) is not None:
+        increment_eval_metric("sonic_excerpt_verified_tracks", excerpts["verified_tracks"])
+        increment_eval_metric("sonic_excerpt_matched_tracks", excerpts["matched_tracks"])
     for name, value in attributes(run, diagnostic).items():
         set_eval_attribute(name, value)

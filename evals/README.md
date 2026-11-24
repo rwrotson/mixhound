@@ -29,6 +29,11 @@ seconds, research_seconds, cost_usd, input/cached/output tokens, web_searches,
 research_searches, candidates, sonic_evidence_share, overlap. Attributes: status, failure, partial,
 tracks (`✓` verified, `·` lead, with research/audio similarity), strategies, rejections.
 
+`sonic_excerpt_verified_tracks` and `sonic_excerpt_matched_tracks` compare published verified
+tracks with those that have a quote found in the relevant recording context. The saved
+`sonic_excerpts` diagnostic includes claims, quotes, source URLs and skip reasons. Use it to
+judge whether the quotes support the claims when reviewing `slowcore-strict` and `noch`.
+
 ## Evaluators
 
 | Evaluator | Result |

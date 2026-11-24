@@ -115,6 +115,7 @@ class DiscoverySource(Record):
     target_type: Literal["track", "album", "artist", "review", "other"]
     reachable: bool | None = None
     matches_recording: bool | None = None
+    sonic_excerpt: str | None = None
 
 
 class DiscoveryListeningLink(Record):

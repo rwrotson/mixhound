@@ -69,6 +69,15 @@ def _absorb(kept: ResearchCandidate, other: ResearchCandidate) -> ResearchCandid
         not in paths
     ]
     urls = {source.url for source in kept.sources}
+    excerpts = {
+        (source.url, source.claim, source.target_type): source.sonic_excerpt
+        for source in other.sources
+        if source.sonic_excerpt
+    }
+    for index, source in enumerate(kept.sources):
+        excerpt = excerpts.get((source.url, source.claim, source.target_type))
+        if excerpt and not source.sonic_excerpt:
+            kept.sources[index] = source.model_copy(update={"sonic_excerpt": excerpt})
     kept.sources += [source for source in other.sources if source.url not in urls]
     kept.listening_urls = list(dict.fromkeys(kept.listening_urls + other.listening_urls))
     kept.researched = kept.researched or other.researched

@@ -140,6 +140,39 @@ async def test_shown_lead_is_only_repeated_as_first_verified_result() -> None:
     assert not excluded.run.unverified_leads
 
 
+async def test_sonic_excerpt_diagnostic_does_not_change_catalog_confirmed_publication() -> None:
+    output = words()
+    source = output.candidates[0].sources[0]
+    assert source.sonic_excerpt is None
+    source.sonic_excerpt = "slow, brushed, hushed."
+    outcomes: dict[str, Outcome] = {"research": output, "listening": LinkSearchOutput(links=[])}
+    flow, _ = discovery(outcomes)
+    with_page, without_page = run_state(), run_state()
+    with_page.pages[REVIEW] = (REVIEW, parse_page(b"<p>Low - Words: slow, brushed, hushed.</p>"))
+
+    matched = await flow.execute(with_page, HISTORY)
+    missing = await flow.execute(without_page, HISTORY)
+
+    for state in (with_page, without_page):
+        (published,) = state.run.results
+        assert (published.title, published.verification, published.similarity_score) == (
+            "Words",
+            "verified",
+            70,
+        )
+        review = next(item for item in published.sources if item.url == REVIEW)
+        assert review.matches_recording is None
+        assert (
+            "sonic_excerpt"
+            not in RunOut.model_validate(state.run).model_dump()["results"][0]["sources"][0]
+        )
+    matched_excerpts, missing_excerpts = matched["sonic_excerpts"], missing["sonic_excerpts"]
+    assert isinstance(matched_excerpts, dict)
+    assert matched_excerpts["matched_tracks"] == 1
+    assert isinstance(missing_excerpts, dict)
+    assert missing_excerpts["skips"] == {"page_not_opened": 1}
+
+
 async def test_confirmed_result_with_sonic_evidence_is_published() -> None:
     state = run_state(model="test")
     flow, agents = discovery(

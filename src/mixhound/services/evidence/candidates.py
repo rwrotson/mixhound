@@ -62,6 +62,7 @@ def candidate_track(
                 source_type=_service(source.url),
                 claim=source.claim,
                 target_type=source.target_type,
+                sonic_excerpt=source.sonic_excerpt,
             )
             for source in candidate.sources
         ],

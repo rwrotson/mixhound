@@ -37,7 +37,6 @@ def test_out_models_hide_only_internal_fields() -> None:
         (DiscoveryReference, ReferenceOut),
         (FeedbackEvent, FeedbackEventOut),
         (DiscoverySession, SessionOut),
-        (DiscoverySource, SourceOut),
         (DiscoveryListeningLink, ListeningLinkOut),
         (DiscoveryPath, PathOut),
         (DiscoveryRunInput, RunInputOut),
@@ -48,6 +47,12 @@ def test_out_models_hide_only_internal_fields() -> None:
     for stored, out in public:
         assert set(stored.model_fields) - set(out.model_fields) == {"version"}, out.__name__
         assert set(out.model_fields) <= set(stored.model_fields), out.__name__
+
+    assert set(DiscoverySource.model_fields) - set(SourceOut.model_fields) == {
+        "version",
+        "sonic_excerpt",
+    }
+    assert set(SourceOut.model_fields) <= set(DiscoverySource.model_fields)
 
     assert set(DiscoveryTrack.model_fields) - set(ResultTrackOut.model_fields) == {
         "version",

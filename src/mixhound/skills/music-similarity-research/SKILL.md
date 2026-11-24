@@ -38,6 +38,8 @@ Before answering, note the real, plausibly fitting recordings you saw but did no
 
 ## Candidate notes
 
+For a source describing the sound, put up to 160 characters copied verbatim from the opened page in `sonic_excerpt`. Choose a passage or catalog credit that supports this source's `claim` about the specific recording and version. Leave the field empty when you only have a search snippet, a paraphrase, or a tracklist entry.
+
 For a recording independently found on a web page you opened, use `strategy: "web"` in its discovery path and give that page's `source_url`. A page opened to verify a catalog lead does not make it a web find.
 
 Record each candidate with `record_candidate` as soon as you score it, in the same message as your next search. The notes are the only record: the server builds the result from them, and they are all that is kept if the run is cut off. Field rules are in the tool schema. Never invent a recording or URL.
