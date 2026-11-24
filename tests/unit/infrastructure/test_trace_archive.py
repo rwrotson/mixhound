@@ -283,3 +283,37 @@ async def test_exporter_failure_and_capacity(monkeypatch: pytest.MonkeyPatch) ->
         assert exporter.dropped == 2
         async with exporter.open():
             pass
+
+
+async def test_debug_candidates_keeps_dropped_tracks_and_trace_gaps(tmp_path: Path) -> None:
+    run_id, candidate_id = uuid4(), uuid4()
+    async with TraceArchive(database_path(tmp_path), (), 90).open() as archive:
+        assert archive is not None
+        trace = archive.new(str(run_id))
+        with trace_scope(trace):
+            observe("run.queued", model="test", release="revision")
+            observe(
+                "candidate.initial",
+                result={
+                    "results": [{"id": candidate_id, "artist": "Artist", "title": "Track"}],
+                    "unverified_leads": [],
+                },
+            )
+            observe("stage.start", name="evidence")
+            observe(
+                "candidate.screen",
+                candidate=candidate_id,
+                action="dropped",
+                reason="Outside year range",
+            )
+            observe("run.finished", status="completed", lost=1)
+    reader = TraceReader(tmp_path)
+    debug = reader.debug_candidates(run_id)
+    assert debug.trace_status == "incomplete"
+    assert debug.release == "revision"
+    (candidate,) = debug.candidates
+    assert candidate.id == candidate_id
+    assert candidate.disposition == "dropped"
+    assert candidate.stage == "evidence"
+    assert candidate.reason == "Outside year range"
+    assert reader.debug_candidates(uuid4()).trace_status == "unavailable"

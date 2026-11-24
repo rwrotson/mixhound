@@ -103,26 +103,50 @@ async def test_run_is_queued_executed_and_stored() -> None:
 async def test_refinement_snapshots_feedback_and_drops_neutral_references() -> None:
     harness = Harness()
     liked = DiscoveryTrack(artist="Liked", title="One")
+    unrated = DiscoveryTrack(artist="Unrated", title="Two")
+    excluded = DiscoveryTrack(artist="Excluded", title="Three")
     session = await harness.session()
     earlier = DiscoveryRun(
-        session_id=session.id, input=DiscoveryRunInput(), status="completed", results=[liked]
+        session_id=session.id,
+        input=DiscoveryRunInput(),
+        status="completed",
+        results=[liked, unrated, excluded],
     )
     await harness.runs.save(earlier)
     session.run_ids = [earlier.id]
     session.feedback_events = [
         FeedbackEvent(
             run_id=earlier.id, track_id=liked.id, action="mark", weight=4, polarity="positive"
-        )
+        ),
+        FeedbackEvent(
+            run_id=earlier.id, track_id=liked.id, action="comment", text="Keep the sparse drums"
+        ),
+        FeedbackEvent(
+            run_id=earlier.id, track_id=unrated.id, action="mark", weight=3, polarity="negative"
+        ),
+        FeedbackEvent(
+            run_id=earlier.id, track_id=unrated.id, action="comment", text="Omit after clearing"
+        ),
+        FeedbackEvent(run_id=earlier.id, track_id=unrated.id, action="mark", polarity="neutral"),
+        FeedbackEvent(
+            run_id=earlier.id, track_id=excluded.id, action="comment", text="Omit without a mark"
+        ),
+        FeedbackEvent(run_id=earlier.id, track_id=excluded.id, action="exclude"),
     ]
     await harness.sessions.save(session)
     off = DiscoveryReference(kind="manual", artist="Off", title="Two", polarity="neutral")
 
-    run = await harness.service.create(session.id, "More", [positive(), off], DiscoverySettings())
+    reference = positive().model_copy(update={"note": "Match the bass tone"})
+    run = await harness.service.create(session.id, "More", [reference, off], DiscoverySettings())
     await harness.idle()
 
     assert run.input.refinement
     assert [item.artist for item in run.input.references] == ["Artist"]
-    assert [item["artist"] for item in run.input.feedback] == ["Liked"]
+    assert run.input.references[0].note == "Match the bass tone"
+    assert [item["artist"] for item in run.input.feedback] == ["Liked", "Excluded"]
+    assert run.input.feedback[0]["reason"] == "Keep the sparse drums"
+    assert run.input.feedback[1]["reason"] is None
+    assert run.input.feedback[1]["excluded"] is True
     assert harness.executor.calls == [(run.id, 1)]
 
 

@@ -155,6 +155,35 @@ class ResultTrackOut(ApiOut):
     discovery_paths: list[PathOut]
 
 
+class DebugCandidateOut(ApiOut):
+    """The available identity, evidence and decision of one run candidate."""
+
+    id: UUID
+    artist: str
+    title: str
+    album: str | None = None
+    year: int | None = None
+    version_qualifier: str | None = None
+    disposition: Literal["published", "lead", "dropped", "undecided"] = "undecided"
+    stage: str | None = None
+    reason: str | None = None
+    llm_score: int | None = None
+    graph_score: int | None = None
+    audio_similarity: int | None = None
+    similarity_score: int | None = None
+    sources: list[SourceOut] = Field(default_factory=list)
+    listening_links: list[ListeningLinkOut] = Field(default_factory=list)
+
+
+class DebugCandidatesOut(ApiOut):
+    """Candidate summaries and the availability of the underlying trace."""
+
+    trace_status: Literal["available", "incomplete", "unavailable"] = "unavailable"
+    model: str | None = None
+    release: str | None = None
+    candidates: list[DebugCandidateOut] = Field(default_factory=list)
+
+
 class RunInputOut(ApiOut):
     """What a run started from."""
 

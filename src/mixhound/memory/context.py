@@ -50,14 +50,14 @@ async def feedback_snapshot(
         for track in prior.results + prior.unverified_leads:
             state = session.feedback_for(track.id)
             marked = state.polarity != "neutral"
-            if marked or state.text or state.excluded or state.avoid_similar or state.tags:
+            if marked or state.excluded or state.avoid_similar or state.tags:
                 snapshot.append(
                     {
                         "artist": track.artist,
                         "title": track.title,
                         "polarity": state.polarity,
                         "weight": state.weight if marked else None,
-                        "reason": state.text,
+                        "reason": state.text if marked else None,
                         "excluded": state.excluded,
                         "avoid_similar": state.avoid_similar,
                         "tags": state.tags,

@@ -7,7 +7,7 @@ from fastapi.sse import EventSourceResponse, ServerSentEvent
 
 from mixhound.api.deps import RunsDep, SessionsDep
 from mixhound.models.requests import FeedbackIn, RunRequest
-from mixhound.models.responses import FeedbackStateOut, RunOut
+from mixhound.models.responses import DebugCandidatesOut, FeedbackStateOut, RunOut
 from mixhound.models.state import RunProgress, RunStatusEvent
 
 router = APIRouter(tags=["runs"])
@@ -38,6 +38,12 @@ async def create(session_id: UUID, payload: RunRequest, runs: RunsDep) -> RunOut
 async def get(run_id: UUID, runs: RunsDep) -> RunOut:
     """Return one run."""
     return RunOut.model_validate(await runs.get(run_id))
+
+
+@router.get("/runs/{run_id}/debug-candidates")
+async def debug_candidates(run_id: UUID, runs: RunsDep) -> DebugCandidatesOut:
+    """Return diagnostics reconstructed from the run archive."""
+    return await runs.debug_candidates(run_id)
 
 
 @router.get("/runs/{run_id}/progress")

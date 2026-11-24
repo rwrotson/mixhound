@@ -22,6 +22,7 @@ from mixhound.models.domain import (
 )
 from mixhound.models.investigation_research import InvestigationResearch, ResearchStage
 from mixhound.models.research import ResearchOutput
+from mixhound.models.responses import DebugCandidatesOut
 from mixhound.models.state import RunProgress, RunStatusEvent
 from mixhound.services.cache import run_reuse
 from mixhound.services.errors import ConflictError, InvalidInputError
@@ -78,6 +79,7 @@ class RunService:
         research: InvestigationResearchRepository | None = None,
         owner: bool = True,
         trace_factory: Callable[[str], RunTrace] | None = None,
+        debug_reader: Callable[[UUID], DebugCandidatesOut] | None = None,
         release: str | None = None,
         default_model: str | None = None,
         follow_seconds: float = FOLLOW_SECONDS,
@@ -96,6 +98,7 @@ class RunService:
         self.follow_seconds = follow_seconds
         self.closing = False
         self.trace_factory = trace_factory
+        self.debug_reader = debug_reader
         self.release = release
         self.default_model = default_model
         self.traces: dict[UUID, RunTrace] = {}
@@ -179,6 +182,13 @@ class RunService:
     async def get(self, run_id: UUID) -> DiscoveryRun:
         """Return one run."""
         return await require_run(self.runs, run_id)
+
+    async def debug_candidates(self, run_id: UUID) -> DebugCandidatesOut:
+        """Read diagnostics only once the run has finished."""
+        run = await self.get(run_id)
+        if self.debug_reader is None or run.status in ACTIVE_STATUSES:
+            return DebugCandidatesOut()
+        return await asyncio.to_thread(self.debug_reader, run_id)
 
     def progress(self, run_id: UUID) -> RunProgress | None:
         """The active run's stage and live research counts; None unless it runs here."""

@@ -44,6 +44,7 @@ from mixhound.infrastructure.storage.memory import (
 )
 from mixhound.infrastructure.storage.owner import claim_owner
 from mixhound.infrastructure.storage.trace import TraceArchive, database_path
+from mixhound.infrastructure.storage.trace_reader import TraceReader
 from mixhound.infrastructure.trace_export import TraceExporter
 from mixhound.memory.repository import (
     DiagnosticsRepository,
@@ -316,6 +317,7 @@ async def open_container(settings: Settings) -> AsyncIterator[Container]:
             research=repositories.research,
             owner=owner,
             trace_factory=archive.new if archive is not None else None,
+            debug_reader=TraceReader(settings.data_dir).debug_candidates,
             release=telemetry.release or version("mixhound"),
             default_model=settings.llm.model,
         )

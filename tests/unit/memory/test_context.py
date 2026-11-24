@@ -55,19 +55,6 @@ async def test_latest_mark_wins_and_snapshot_carries_it() -> None:
 
     snapshot = await feedback_snapshot(FakeRuns(run), session)
 
-    assert [(item["artist"], item["polarity"], item["weight"]) for item in snapshot] == [
-        ("Liked", "positive", 4),
-        ("Noted", "neutral", None),
-    ]
-    assert snapshot[0]["audio"] == features
-    assert snapshot[1] == {
-        "artist": "Noted",
-        "title": "Three",
-        "polarity": "neutral",
-        "weight": None,
-        "reason": "too slow",
-        "excluded": False,
-        "avoid_similar": False,
-        "tags": [],
-        "audio": None,
-    }
+    (item,) = snapshot
+    assert (item["artist"], item["polarity"], item["weight"]) == ("Liked", "positive", 4)
+    assert item["audio"] == features
