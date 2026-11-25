@@ -244,5 +244,88 @@ cases:
     source: mixtable server/tools/discovery_eval_fixtures.json
   expected_output: null
   evaluators: []
+- name: covers
+  inputs:
+    instructions: >-
+      Обязательно: каверы на известные песни других исполнителей, оригинальные треки не
+      принимаются. Предельно минималистичные, ободранные, преимущественно электронные
+      аранжировки, медленный темп 60-90 BPM, современный дабовый продакшн, много пустого
+      пространства, эха, дилея, реверба. Экспериментальная музыка, близкая к эмбиенту. Плотная
+      атмосфера, меланхоличность, задумчивость, расслабленный ЖЕНСКИЙ вокал. Скорее всего,
+      записаны в 2010х-2020х годах. Не включай каверы на песни, которые уже есть в референсах;
+      релизы лейбла Deek; артиста Anika, каверы на HTRK; треки с мужским вокалом, каверы в
+      стиле поп.
+    settings:
+      desired_count: 16
+      max_per_artist: 2
+      exclude_reference_artists: true
+    references:
+    - kind: "manual"
+      artist: "Natural Wonder Beauty Concept, DJ Python, Ane Roxanne"
+      title: "Wicked Game"
+      polarity: "positive"
+      priority: 5
+      album: "Wicked Game"
+      year: 2025
+    - kind: "manual"
+      artist: "Portishead"
+      title: "SOS"
+      polarity: "positive"
+      priority: 5
+      album: "SOS"
+      year: 2024
+    - kind: "manual"
+      artist: "Carla dal Forno"
+      title: "Summertime Sadness"
+      polarity: "positive"
+      priority: 4
+      album: "Top Of The Pops"
+      year: 2025
+    - kind: "manual"
+      artist: "Yana Pavlova, Pavel Milyakov"
+      title: "song to the siren"
+      polarity: "positive"
+      priority: 4
+      album: "Thrill"
+      year: 2026
+    - kind: "manual"
+      artist: "System Olympia"
+      title: "Fade Into You"
+      polarity: "positive"
+      priority: 5
+      album: "4 Down - Puzzled Together by Bullion"
+      year: 2019
+    - kind: "manual"
+      artist: "Deadbeat, Camara"
+      title: "I'm so Lonesome I Could Cry"
+      polarity: "positive"
+      priority: 3
+      album: "Trinity Thirty"
+      year: 2019
+    - kind: "manual"
+      artist: "Spivak"
+      title: "Just As You Are"
+      polarity: "positive"
+      priority: 5
+      album: "Venus Rising from the Sea"
+      year: 2024
+    - kind: "manual"
+      artist: "Kelsey Lu"
+      title: "I'm Not In Love"
+      polarity: "positive"
+      priority: 4
+      album: "Blood"
+      year: 2019
+    - kind: "manual"
+      artist: "The Field"
+      title: "Everybody´s Got To Learn Sometime"
+      polarity: "positive"
+      priority: 3
+      album: "dubc"
+      year: 2009
+  metadata:
+    source: discovery run 59141ca1-9c65-43cd-8255-7d8d4e64b881
+  expected_output: null
+  evaluators: []
 evaluators: []
 report_evaluators: []

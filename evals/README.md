@@ -50,3 +50,45 @@ judge whether the quotes support the claims when reviewing `slowcore-strict` and
 
 The span-based evaluators read the agents' tool calls from OpenTelemetry spans that are recorded in
 memory (`tracing.enable()`); nothing is exported. Without spans, these evaluators return no result.
+
+## Investigations and blind review
+
+`covers` uses the prompt and nine weighted references from the discovery run cited in stage 5
+of the [search plan](../docs/discovery-search-plan.md). Its target is 16 verified recordings.
+
+Run the same investigation with the server's history, graph and research repositories in an
+isolated output directory. This runner sets 30 minutes and $2 per run and uses the models
+configured in the supplied environment file. It submits the case once and then submits two
+follow-ups with the same references and instructions. Run it again with the same output
+directory to continue from the saved runs. Use `--through 1` or `--through 2` to stop after a
+specific run.
+
+```bash
+uv run --no-sync python -m evals.investigation --dataset evals/datasets/discovery.yaml \
+  --case covers --env-file .env --out data/stage5/runs/integrated/covers
+```
+
+For historical runs, copy `investigation.py` into `evals/` in each archived Mixhound tree.
+Sync each environment with `uv sync --locked --group evals`, run its Python from that tree,
+and pass the same dataset and environment file by absolute path. Give each variant and case
+a separate output directory. Record both source SHAs and any treatment applied to the tree.
+The local driver and stage 5 results are under `data/stage5/`.
+
+Export a pooled review file before reading the results by variant. It merges recording identities
+within each case and omits variant, rank, publication status, model scores and discovery paths.
+Grade against the case brief with recording-specific evidence. Use `pass`, `fail`, or `missing`
+for relevance and the named conditions in `evals/pooled.py`. Key each grade by the anonymous
+recording ID and attach evidence in `notes`. Include both published recordings and leads in the
+review. Publication and novelty metrics use the ranked published results.
+
+```bash
+uv run --no-sync python -m evals.pooled data/stage5/runs data/stage5/pool.json
+uv run --no-sync python -m evals.pooled data/stage5/runs data/stage5/scores.json \
+  --grades data/stage5/grades.json
+```
+
+Precision divides confirmed relevant results among the first ten slots by ten. The score also
+reports how many of those slots contain a recording with missing relevance evidence. Novelty is
+relative to the earlier published results in the same investigation. Source counts credit
+discovery domains with recorded provenance and show sole-source counts separately. Release repeat
+counts use normalized album titles and require a known album.

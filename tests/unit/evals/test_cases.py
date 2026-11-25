@@ -5,7 +5,7 @@ from evals.cases import load_dataset
 
 def test_bundled_dataset_loads_every_case() -> None:
     dataset = load_dataset()
-    assert [case.name for case in dataset.cases] == ["psych", "noch", "slowcore-strict"]
+    assert [case.name for case in dataset.cases] == ["psych", "noch", "slowcore-strict", "covers"]
     for case in dataset.cases:
         assert case.inputs.instructions
         assert case.inputs.references
