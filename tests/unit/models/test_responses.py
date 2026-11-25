@@ -36,17 +36,21 @@ def test_out_models_hide_only_internal_fields() -> None:
         (DiscoverySettings, SettingsOut),
         (DiscoveryReference, ReferenceOut),
         (FeedbackEvent, FeedbackEventOut),
-        (DiscoverySession, SessionOut),
         (DiscoveryListeningLink, ListeningLinkOut),
         (DiscoveryPath, PathOut),
-        (DiscoveryRunInput, RunInputOut),
         (RunMetrics, RunMetricsOut),
-        (DiscoveryRun, RunOut),
         (FeedbackState, FeedbackStateOut),
     }
     for stored, out in public:
         assert set(stored.model_fields) - set(out.model_fields) == {"version"}, out.__name__
         assert set(out.model_fields) <= set(stored.model_fields), out.__name__
+
+    assert set(SessionOut.model_fields) - set(DiscoverySession.model_fields) == {"investigation_id"}
+    assert set(RunOut.model_fields) - set(DiscoveryRun.model_fields) == {"investigation_id"}
+    assert set(DiscoveryRunInput.model_fields) - set(RunInputOut.model_fields) == {
+        "version",
+        "repeat_investigation_ids",
+    }
 
     assert set(DiscoverySource.model_fields) - set(SourceOut.model_fields) == {
         "version",

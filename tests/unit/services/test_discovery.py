@@ -18,14 +18,6 @@ from mixhound.models.domain import (
     DiscoveryTrack,
     SonicProfile,
 )
-from mixhound.models.investigation_research import (
-    BranchYield,
-    Exploration,
-    ExplorationLead,
-    InvestigationResearch,
-    Origin,
-    ResearchStage,
-)
 from mixhound.models.research import (
     FoundLink,
     LinkSearchOutput,
@@ -33,6 +25,14 @@ from mixhound.models.research import (
     ResearchOutput,
     ResearchPath,
     ResearchSource,
+)
+from mixhound.models.research_artifacts import (
+    BranchYield,
+    Exploration,
+    ExplorationLead,
+    Origin,
+    ResearchRecord,
+    ResearchStage,
 )
 from mixhound.models.responses import RunOut
 from mixhound.models.scoring import ScoringWeights
@@ -152,6 +152,7 @@ async def test_shown_lead_is_only_repeated_as_first_verified_result() -> None:
     assert not no_page.run.unverified_leads
 
     promoted = run_state()
+    promoted.run.input.settings.exclude_previously_proposed_artists = True
     promoted.pages[TRACK_PAGE] = (TRACK_PAGE, parse_page(b"<title>Low - Words</title>"))
     output = words()
     output.candidates[0].sources.append(
@@ -538,7 +539,7 @@ async def test_history_excludes_earlier_recordings() -> None:
 
     assert state.run.results == []
     assert any("Words" in item.title for item in state.rejections)
-    assert state.exclusions.prior_artists == frozenset({"low"})
+    assert state.exclusions.prior_artist_recordings.keys() == {"low"}
 
 
 async def test_agentic_run_merges_delegated_answers_and_verifies_once() -> None:
@@ -1147,9 +1148,9 @@ async def test_deep_followup_prioritizes_unexpanded_branches_and_underrepresente
         researched=False,
     )
     empty = ResearchOutput(sonic_profile=SonicProfile(), candidates=[])
-    state.investigation_id = uuid4()
+    state.research_context_id = uuid4()
     state.prior_research = [
-        InvestigationResearch(
+        ResearchRecord(
             run_id=uuid4(),
             intent="older",
             references={str(seen.id): seen_key},

@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field, TypeAdapter
 
 from evals import summary
 from mixhound.models.domain import DiscoveryRun, DiscoverySession, DiscoveryTrack
-from mixhound.models.investigation_research import InvestigationResearch, Origin
+from mixhound.models.research_artifacts import Origin, ResearchRecord
 from mixhound.services.audio_features import PULSE_BOUNDS
 from mixhound.services.evidence.credits import credit_names
 from mixhound.services.exclusions import identity_keys, metadata_key
@@ -67,7 +67,7 @@ class SavedRun:
     variant: str
     step: int
     run: DiscoveryRun
-    research: InvestigationResearch | None
+    research: ResearchRecord | None
 
 
 def _read_runs(root: Path) -> Iterable[SavedRun]:
@@ -81,12 +81,12 @@ def _read_runs(root: Path) -> Iterable[SavedRun]:
             artifact = (
                 store
                 / "investigations"
-                / str(session.investigation_id)
+                / str(session.research_context_id)
                 / "research"
                 / f"{run_id}.json"
             )
             research = (
-                InvestigationResearch.model_validate_json(artifact.read_bytes())
+                ResearchRecord.model_validate_json(artifact.read_bytes())
                 if artifact.is_file()
                 else None
             )

@@ -286,7 +286,7 @@ async def test_confirmed_link_cache_skips_the_followup_model() -> None:
     )
     research, agents = steps({}, {site: b"<p>Low - Words</p>" for _, _, site in urls})
     original = run_state()
-    original.investigation_id = uuid4()
+    original.research_context_id = uuid4()
     track = likely("Words")
     track.listening_links = [
         DiscoveryListeningLink(service=service, url=url, target_type="track")
@@ -295,7 +295,7 @@ async def test_confirmed_link_cache_skips_the_followup_model() -> None:
     await research.verifier.confirm_links(original, DiscoveryResearchResult(results=[track]))
 
     next_run = run_state()
-    next_run.investigation_id = uuid4()
+    next_run.research_context_id = uuid4()
     next_track = likely("Words")
     next_run.confirmed.add(next_track.id)
     await research.followup(next_run, DiscoveryResearchResult(results=[next_track]))

@@ -168,8 +168,7 @@ class LeadPool:
         self.excluded = {normalize(value) for value in settings.excluded_artists}
         if settings.exclude_reference_artists:
             self.excluded |= self.reference_artists
-        if settings.exclude_previously_proposed_artists:
-            self.excluded |= exclusions.prior_artists
+        self.no_repeat_artists = settings.exclude_previously_proposed_artists
         self.seen: set[str] = set()
         self.per_artist: dict[str, int] = {}
         self.leads: list[dict[str, object]] = []
@@ -203,15 +202,14 @@ class LeadPool:
             if item.title
             else f"artist:{artist}"
         )
+        identities = {history_key(item.artist, item.title, item.version)} if item.title else set()
         if (
             not artist
             or artist in self.excluded
             or key in self.seen
             or key in self.reference_keys
-            or (
-                item.title is not None
-                and self.exclusions.was_shown({history_key(item.artist, item.title, item.version)})
-            )
+            or self.exclusions.blocks(identities)
+            or (self.no_repeat_artists and self.exclusions.blocks_artist(artist, identities))
             or self.per_artist.get(artist, 0) >= MAX_SIMILAR_PER_ARTIST
             or (item.title is None and artist in self.reference_artists)
         ):

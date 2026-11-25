@@ -91,7 +91,7 @@ def test_pool_excludes_reference_and_prior_artists_when_asked() -> None:
         )
     ]
 
-    exclusions = Exclusions(prior_artists=frozenset({"codeine"}))
+    exclusions = Exclusions(prior_artist_recordings={"codeine": []})
     pool = LeadPool(run_input, exclusions).interleave(seeds, 10)
 
     assert [item["artist"] for item in pool] == ["Duster"]

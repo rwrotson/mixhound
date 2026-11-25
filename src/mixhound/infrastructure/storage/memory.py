@@ -2,73 +2,73 @@ from collections.abc import Callable
 from uuid import UUID
 
 from mixhound.infrastructure.storage.records import ACTIVE_STATUSES, check_run_update
-from mixhound.models.domain import DiscoveryRun, DiscoverySession, DiscoverySettings, Investigation
-from mixhound.models.investigation_research import InvestigationResearch
+from mixhound.models.domain import DiscoveryRun, DiscoverySettings, Investigation, ResearchContext
+from mixhound.models.research_artifacts import ResearchRecord
 from mixhound.services.graph.snapshot import GraphSnapshot
 
 
-class MemoryInvestigations:
-    """Investigation metadata kept in process memory."""
+class MemoryResearchContexts:
+    """ResearchContext metadata kept in process memory."""
 
     def __init__(self) -> None:
-        self.investigations: dict[UUID, Investigation] = {}
+        self.research_contexts: dict[UUID, ResearchContext] = {}
 
-    async def list(self) -> list[Investigation]:
+    async def list(self) -> list[ResearchContext]:
         """Return independent copies in creation order."""
         return [
             item.model_copy(deep=True)
             for item in sorted(
-                self.investigations.values(), key=lambda item: (item.created_at, item.id)
+                self.research_contexts.values(), key=lambda item: (item.created_at, item.id)
             )
         ]
 
-    async def get(self, investigation_id: UUID) -> Investigation | None:
+    async def get(self, research_context_id: UUID) -> ResearchContext | None:
         """Return a copy of the requested investigation."""
-        item = self.investigations.get(investigation_id)
+        item = self.research_contexts.get(research_context_id)
         return item.model_copy(deep=True) if item is not None else None
 
-    async def save(self, investigation: Investigation) -> None:
+    async def save(self, investigation: ResearchContext) -> None:
         """Store a copy of an investigation."""
-        self.investigations[investigation.id] = investigation.model_copy(deep=True)
+        self.research_contexts[investigation.id] = investigation.model_copy(deep=True)
 
 
-class MemoryInvestigationGraphs:
+class MemoryResearchContextGraphs:
     """Keep investigation graph snapshots in memory."""
 
     def __init__(self) -> None:
         self.graphs: dict[UUID, GraphSnapshot] = {}
 
-    async def get(self, investigation_id: UUID) -> GraphSnapshot:
+    async def get(self, research_context_id: UUID) -> GraphSnapshot:
         """Return an independent snapshot."""
-        snapshot = self.graphs.get(investigation_id)
+        snapshot = self.graphs.get(research_context_id)
         return snapshot.model_copy(deep=True) if snapshot is not None else GraphSnapshot()
 
-    async def update(self, investigation_id: UUID, change: Callable[[GraphSnapshot], None]) -> None:
+    async def update(
+        self, research_context_id: UUID, change: Callable[[GraphSnapshot], None]
+    ) -> None:
         """Apply a synchronous change before replacing the stored snapshot."""
-        snapshot = await self.get(investigation_id)
+        snapshot = await self.get(research_context_id)
         change(snapshot)
-        self.graphs[investigation_id] = snapshot
+        self.graphs[research_context_id] = snapshot
 
 
-class MemoryInvestigationResearch:
+class MemoryResearchRecords:
     """Keep reusable research artifacts in process memory."""
 
     def __init__(self) -> None:
-        self.records: dict[tuple[UUID, UUID], InvestigationResearch] = {}
+        self.records: dict[tuple[UUID, UUID], ResearchRecord] = {}
 
-    async def read(
-        self, investigation_id: UUID, run_ids: list[UUID]
-    ) -> list[InvestigationResearch]:
+    async def read(self, research_context_id: UUID, run_ids: list[UUID]) -> list[ResearchRecord]:
         """Return independent copies of the requested records."""
         return [
             record.model_copy(deep=True)
             for run_id in run_ids
-            if (record := self.records.get((investigation_id, run_id))) is not None
+            if (record := self.records.get((research_context_id, run_id))) is not None
         ]
 
-    async def write(self, investigation_id: UUID, record: InvestigationResearch) -> None:
+    async def write(self, research_context_id: UUID, record: ResearchRecord) -> None:
         """Store a detached stage record."""
-        key = investigation_id, record.run_id
+        key = research_context_id, record.run_id
         if older := self.records.get(key):
             record = record.with_progress_from(older)
         self.records[key] = record.model_copy(deep=True)
@@ -79,7 +79,7 @@ class MemorySessions:
 
     def __init__(self) -> None:
         self.settings = DiscoverySettings()
-        self.sessions: dict[UUID, DiscoverySession] = {}
+        self.sessions: dict[UUID, Investigation] = {}
 
     async def default_settings(self) -> DiscoverySettings:
         """Return the settings new sessions start from."""
@@ -89,16 +89,16 @@ class MemorySessions:
         """Replace the settings new sessions start from."""
         self.settings = settings.model_copy(deep=True)
 
-    async def list(self) -> list[DiscoverySession]:
+    async def list(self) -> list[Investigation]:
         """Return every session, oldest first."""
         return [session.model_copy(deep=True) for session in self.sessions.values()]
 
-    async def get(self, session_id: UUID) -> DiscoverySession | None:
+    async def get(self, session_id: UUID) -> Investigation | None:
         """Return a session, or None when it does not exist."""
         session = self.sessions.get(session_id)
         return session.model_copy(deep=True) if session else None
 
-    async def save(self, session: DiscoverySession) -> None:
+    async def save(self, session: Investigation) -> None:
         """Create or replace a session."""
         self.sessions[session.id] = session.model_copy(deep=True)
 

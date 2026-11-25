@@ -1,8 +1,8 @@
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from uuid import UUID
 
 from mixhound.memory.repository import RunRepository, SessionRepository
-from mixhound.models.domain import DiscoveryRun, DiscoverySession, DiscoveryTrack
+from mixhound.models.domain import DiscoveryRun, DiscoveryTrack, Investigation, RepeatScope
 
 
 @dataclass(frozen=True)
@@ -11,36 +11,59 @@ class RunHistory:
 
     runs: list[DiscoveryRun]
     tracks: list[DiscoveryTrack]
-    investigations: dict[UUID, UUID] = field(default_factory=dict)
+    context_runs: list[DiscoveryRun] | None = None
+
+    @property
+    def research_runs(self) -> list[DiscoveryRun]:
+        """Earlier runs that contributed to the research context."""
+        return self.runs if self.context_runs is None else self.context_runs
+
+
+def repeat_investigations(
+    investigation_id: UUID, scope: RepeatScope, project_ids: list[UUID] | None
+) -> tuple[UUID, ...]:
+    """Snapshot the investigations that contribute repeat history."""
+    if scope == "project" and project_ids:
+        return tuple(dict.fromkeys([investigation_id, *project_ids]))
+    return (investigation_id,)
 
 
 async def run_history(
     sessions: SessionRepository,
     runs: RunRepository,
     run: DiscoveryRun,
+    research_context_id: UUID | None = None,
 ) -> RunHistory:
-    """Every earlier run of every session and the tracks they proposed."""
+    """Load earlier proposals in scope and runs in the shared research context."""
+    repeat_ids = {*run.input.repeat_investigation_ids, run.investigation_id}
     previous: list[DiscoveryRun] = []
-    investigations: dict[UUID, UUID] = {}
-    for session in await sessions.list():
-        if session.investigation_id is not None:
-            investigations[session.id] = session.investigation_id
-        for run_id in session.run_ids:
+    context_runs: list[DiscoveryRun] = []
+    for investigation in await sessions.list():
+        in_repeat_scope = investigation.id in repeat_ids
+        in_context = investigation.id == run.investigation_id or (
+            research_context_id is not None
+            and investigation.research_context_id == research_context_id
+        )
+        if not (in_repeat_scope or in_context):
+            continue
+        for run_id in investigation.run_ids:
             if run_id == run.id:
                 continue
             found = await runs.get(run_id)
-            if found is not None:
+            if found is None or found.created_at > run.created_at:
+                continue
+            if in_repeat_scope:
                 previous.append(found)
+            if in_context:
+                context_runs.append(found)
     return RunHistory(
         runs=previous,
         tracks=[track for old in previous for track in old.results + old.unverified_leads],
-        investigations=investigations,
+        context_runs=context_runs,
     )
 
 
-async def feedback_snapshot(
-    runs: RunRepository, session: DiscoverySession
-) -> list[dict[str, object]]:
+async def feedback_snapshot(runs: RunRepository, session: Investigation) -> list[dict[str, object]]:
     """Marks, notes and exclusions on earlier results of the session."""
     snapshot: list[dict[str, object]] = []
     for run_id in session.run_ids:

@@ -5,8 +5,8 @@ from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from mixhound.models.domain import DiscoveryReference
-from mixhound.models.investigation_research import BranchYield, ExplorationLead
 from mixhound.models.research import ResearchOutput
+from mixhound.models.research_artifacts import BranchYield, ExplorationLead
 from mixhound.services.budgets import DEPTH_BUDGETS
 from mixhound.services.context import StrategyShare, build_context
 from mixhound.services.deep_pool import BATCH_SIZE, DEEP_ROUTES, DeepPool

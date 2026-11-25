@@ -109,7 +109,7 @@ class DiscoveryExecutor:
                     )
                 await self._finalize(state, output, workspace, exclusions)
         finally:
-            if state.investigation_id is not None:
+            if state.research_context_id is not None:
                 workspace.finish_observations()
 
     async def _deep(

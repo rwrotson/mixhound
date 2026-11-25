@@ -20,7 +20,7 @@ async def test_investigation_resumes_with_history(
     observed: list[tuple[UUID | None, bool, int]] = []
 
     async def execute(state: RunState, history: RunHistory) -> dict[str, object]:
-        observed.append((state.investigation_id, state.run.input.refinement, len(history.runs)))
+        observed.append((state.research_context_id, state.run.input.refinement, len(history.runs)))
         state.run.status, state.run.finished_at = "completed", now_utc()
         return {"recorded": True}
 
@@ -36,11 +36,11 @@ async def test_investigation_resumes_with_history(
     await investigation.investigate("smoke", case(), settings, "deep")
     await investigation.investigate("smoke", case(), settings, "deep")
 
-    investigation_id = observed[0][0]
-    assert investigation_id is not None
+    research_context_id = observed[0][0]
+    assert research_context_id is not None
     assert observed == [
-        (investigation_id, False, 0),
-        (investigation_id, True, 1),
-        (investigation_id, True, 2),
+        (research_context_id, False, 0),
+        (research_context_id, True, 1),
+        (research_context_id, True, 2),
     ]
     assert len(list((tmp_path / "store" / "diagnostics").glob("*.json"))) == 3

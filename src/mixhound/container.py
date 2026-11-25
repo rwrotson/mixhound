@@ -27,18 +27,18 @@ from mixhound.infrastructure.search.searxng import Pacer, SearxngSearch
 from mixhound.infrastructure.skills import load_catalog
 from mixhound.infrastructure.storage.files import (
     FileDiagnostics,
-    FileInvestigationGraphs,
-    FileInvestigationResearch,
-    FileInvestigations,
+    FileResearchContextGraphs,
+    FileResearchContexts,
+    FileResearchRecords,
     FileRuns,
     FileSessions,
     FileStore,
 )
 from mixhound.infrastructure.storage.memory import (
     MemoryDiagnostics,
-    MemoryInvestigationGraphs,
-    MemoryInvestigationResearch,
-    MemoryInvestigations,
+    MemoryResearchContextGraphs,
+    MemoryResearchContexts,
+    MemoryResearchRecords,
     MemoryRuns,
     MemorySessions,
 )
@@ -48,9 +48,9 @@ from mixhound.infrastructure.storage.trace_reader import TraceReader
 from mixhound.infrastructure.trace_export import TraceExporter
 from mixhound.memory.repository import (
     DiagnosticsRepository,
-    InvestigationGraphRepository,
-    InvestigationRepository,
-    InvestigationResearchRepository,
+    ResearchContextGraphRepository,
+    ResearchContextRepository,
+    ResearchRecordRepository,
     RunRepository,
     SessionRepository,
 )
@@ -58,7 +58,6 @@ from mixhound.models.responses import ProvidersOut
 from mixhound.services.audio import AudioAnalyzer, AudioMatcher
 from mixhound.services.discovery import DiscoveryExecutor
 from mixhound.services.graph.snapshot import GraphSnapshot
-from mixhound.services.investigations import InvestigationGraphs, InvestigationService
 from mixhound.services.pages import PageInspector
 from mixhound.services.ports import (
     AudioDecoder,
@@ -69,6 +68,7 @@ from mixhound.services.ports import (
     WebSearch,
 )
 from mixhound.services.research import ResearchSteps
+from mixhound.services.research_contexts import ResearchContextGraphs, ResearchContextService
 from mixhound.services.run_events import RunEvents
 from mixhound.services.run_trace import TraceEvent
 from mixhound.services.runs import RunService
@@ -86,9 +86,9 @@ class Repositories:
     sessions: SessionRepository
     runs: RunRepository
     diagnostics: DiagnosticsRepository
-    investigations: InvestigationRepository
-    graphs: InvestigationGraphRepository[GraphSnapshot]
-    research: InvestigationResearchRepository
+    research_contexts: ResearchContextRepository
+    graphs: ResearchContextGraphRepository[GraphSnapshot]
+    research: ResearchRecordRepository
 
 
 @dataclass(frozen=True)
@@ -107,7 +107,7 @@ class Container:
     models: ModelFactory
     discovery: DiscoveryExecutor
     sessions: SessionService
-    investigations: InvestigationService
+    research_contexts: ResearchContextService
     runs: RunService
     providers: ProvidersOut
 
@@ -119,18 +119,18 @@ def open_repositories(settings: Settings) -> Repositories:
             MemorySessions(),
             MemoryRuns(),
             MemoryDiagnostics(),
-            MemoryInvestigations(),
-            MemoryInvestigationGraphs(),
-            MemoryInvestigationResearch(),
+            MemoryResearchContexts(),
+            MemoryResearchContextGraphs(),
+            MemoryResearchRecords(),
         )
     store = FileStore(settings.data_dir / "store")
     return Repositories(
         FileSessions(store),
         FileRuns(store),
         FileDiagnostics(store),
-        FileInvestigations(store),
-        FileInvestigationGraphs(store),
-        FileInvestigationResearch(store),
+        FileResearchContexts(store),
+        FileResearchContextGraphs(store),
+        FileResearchRecords(store),
     )
 
 
@@ -282,7 +282,7 @@ async def open_container(settings: Settings) -> AsyncIterator[Container]:
         )
         agents = PydanticResearchAgents(models, Toolbox(pages, catalog, search, condenser, cache))
         repositories = open_repositories(settings)
-        investigations = InvestigationService(repositories.investigations)
+        research_contexts = ResearchContextService(repositories.research_contexts)
         catalog_sources = settings.deadwax.sources
         discovery = DiscoveryExecutor(
             Seeder(
@@ -312,8 +312,8 @@ async def open_container(settings: Settings) -> AsyncIterator[Container]:
             queue,
             discovery,
             events=RunEvents(),
-            investigations=investigations,
-            graphs=InvestigationGraphs(repositories.graphs),
+            research_contexts=research_contexts,
+            graphs=ResearchContextGraphs(repositories.graphs),
             research=repositories.research,
             owner=owner,
             trace_factory=archive.new if archive is not None else None,
@@ -338,9 +338,9 @@ async def open_container(settings: Settings) -> AsyncIterator[Container]:
             models=models,
             discovery=discovery,
             sessions=SessionService(
-                repositories.sessions, repositories.runs, PageInspector(pages), investigations
+                repositories.sessions, repositories.runs, PageInspector(pages), research_contexts
             ),
-            investigations=investigations,
+            research_contexts=research_contexts,
             runs=runs,
             providers=providers_status(settings, search=search, audio=audio is not None),
         )

@@ -46,3 +46,42 @@ def test_unknown_investigation_returns_problem_details() -> None:
         assert response.headers["content-type"] == "application/problem+json"
         assert response.json()["detail"] == "Investigation not found"
     assert invalid.status_code == 422
+
+
+def test_canonical_investigations_preserve_legacy_ids_and_contexts() -> None:
+    with TestClient(api(Harness())) as client:
+        legacy = client.post(f"{PREFIX}/sessions", json={"name": "Original"}).json()
+        path = f"{PREFIX}/discovery/investigations"
+        original = client.get(f"{path}/{legacy['id']}").json()
+        assert original["id"] == legacy["id"]
+        assert original["research_context_id"] == legacy["investigation_id"]
+        assert "investigation_id" not in original
+
+        shared = client.post(
+            path, json={"name": "Shared", "research_context_id": original["research_context_id"]}
+        ).json()
+        assert shared["id"] != original["id"]
+        assert shared["research_context_id"] == original["research_context_id"]
+
+        queued = client.post(
+            f"{path}/{shared['id']}/runs",
+            json={
+                "instructions": "More",
+                "references": [{"kind": "manual", "artist": "Artist", "title": "Title"}],
+                "settings": {"repeat_scope": "investigation"},
+                "project_investigation_ids": [original["id"]],
+            },
+        )
+        assert queued.status_code == 202
+        run = queued.json()
+        assert run["investigation_id"] == shared["id"]
+        assert "session_id" not in run
+        assert run["input"]["settings"]["repeat_scope"] == "investigation"
+        assert client.get(f"{PREFIX}/runs/{run['id']}").json()["session_id"] == shared["id"]
+        assert (
+            client.get(f"{PREFIX}/discovery/runs/{run['id']}").json()["investigation_id"]
+            == shared["id"]
+        )
+        assert client.get(f"{PREFIX}/discovery/capabilities").json() == {
+            "project_repeat_scope": True
+        }

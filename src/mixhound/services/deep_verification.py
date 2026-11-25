@@ -8,10 +8,10 @@ from mixhound.models.domain import DiscoveryResearchResult, DiscoveryTrack, Rout
 from mixhound.services.agentic import AgenticWorkspace
 from mixhound.services.deep_search import DeepSearch
 from mixhound.services.evidence import Rejection, candidate_key, has_sonic_evidence, research_result
-from mixhound.services.evidence.credits import credit_names, known_performers, performer_keys
+from mixhound.services.evidence.credits import credit_names, performer_keys
 from mixhound.services.evidence.requirements import Requirements
 from mixhound.services.evidence.verdicts import DeepPublication
-from mixhound.services.exclusions import Exclusions, identity_keys
+from mixhound.services.exclusions import Exclusions, artist_recordings, identity_keys
 from mixhound.services.research import ResearchError
 from mixhound.services.run_state import RunState
 from mixhound.services.run_trace import observe
@@ -42,7 +42,7 @@ class DeepVerification:
         self.cost = 0.0
         self.timed_out = False
         self.phase = DiscoveryResearchResult()
-        self.prior_performers = known_performers(history.tracks)
+        self.prior_performers = artist_recordings(history.tracks, performer_keys)
         self.excluded_performers = {
             name
             for artist in state.run.input.settings.excluded_artists
@@ -153,11 +153,13 @@ class DeepVerification:
         if keys & self.excluded_performers:
             return "Excluded credited performer"
         settings = self.state.run.input.settings
-        if (self.requirements.no_repeat or settings.exclude_previously_proposed_artists) and (
-            keys & self.prior_performers
+        identities = identity_keys(track)
+        if (self.requirements.no_repeat or settings.exclude_previously_proposed_artists) and any(
+            self.state.exclusions.blocks_artist(artist, identities, self.prior_performers)
+            for artist in keys
         ):
             return "Previously proposed credited performer"
-        if self.identities & identity_keys(track):
+        if self.identities & identities:
             return "Duplicate recording identity across batches"
         return None
 

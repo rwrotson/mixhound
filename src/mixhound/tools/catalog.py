@@ -22,7 +22,7 @@ async def describe_recording(
     """
     deps = ctx.deps
     deps.state.check()
-    if deps.state.exclusions.was_shown({history_key(artist, title, version)}):
+    if deps.state.exclusions.blocks({history_key(artist, title, version)}):
         observe(
             "candidate.history",
             artist=artist,

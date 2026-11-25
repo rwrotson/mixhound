@@ -7,8 +7,8 @@ from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pydantic_ai.usage import RequestUsage
 
 from mixhound.models.domain import SonicProfile
-from mixhound.models.investigation_research import InvestigationResearch, ResearchStage
 from mixhound.models.research import ResearchOutput
+from mixhound.models.research_artifacts import ResearchRecord, ResearchStage
 from mixhound.services.research import ResearchError
 from mixhound.services.run_state import LlmUsage
 from mixhound.tools.deps import Toolbox
@@ -104,7 +104,7 @@ async def test_orchestrator_reminds_about_pending_catalog_research_once() -> Non
 async def test_orchestrator_reuses_stage_evidence_without_delegating_again() -> None:
     seen_ref = str(uuid4())
     past = candidate(title="Unshown", closest_reference_ids=[seen_ref])
-    artifact = InvestigationResearch(
+    artifact = ResearchRecord(
         run_id=uuid4(),
         intent="earlier task",
         references={seen_ref: "metadata:low|words|"},

@@ -38,7 +38,7 @@ async def test_verified_links_are_reused_and_revoked_on_explicit_refresh() -> No
     url = "https://low.bandcamp.com/track/words"
     check, fetch, _ = verifier(pages={"low.bandcamp.com/track/words": PAGE})
     first = state()
-    first.investigation_id = uuid4()
+    first.research_context_id = uuid4()
     track = DiscoveryTrack(
         artist="Low",
         title="Words",
@@ -47,7 +47,7 @@ async def test_verified_links_are_reused_and_revoked_on_explicit_refresh() -> No
     await check.confirm_links(first, DiscoveryResearchResult(results=[track]))
     assert track.listening_links[0].reachable is True
     second = state()
-    second.investigation_id = uuid4()
+    second.research_context_id = uuid4()
     reused = DiscoveryTrack(artist="Low", title="Words")
     await check.reuse_links(second, [reused])
     assert reused.listening_links[0].url == url
@@ -55,7 +55,7 @@ async def test_verified_links_are_reused_and_revoked_on_explicit_refresh() -> No
 
     second.run.input.refresh = True
     fetch.replies["low.bandcamp.com/track/words"] = FetchError("gone", 410)
-    with run_reuse(second.investigation_id, refresh=True, hit=second.reused):
+    with run_reuse(second.research_context_id, refresh=True, hit=second.reused):
         await check.confirm_links(second, DiscoveryResearchResult(results=[reused]))
     assert reused.listening_links[0].reachable is False
     latest = DiscoveryTrack(artist="Low", title="Words")

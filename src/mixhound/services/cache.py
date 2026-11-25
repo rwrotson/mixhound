@@ -42,7 +42,7 @@ class CacheSpace:
 
 @dataclass
 class _RunReuse:
-    investigation_id: UUID | None
+    research_context_id: UUID | None
     refresh: bool
     hit: Callable[[str], None]
     values: dict[tuple[str, str], object] = field(default_factory=dict)
@@ -54,10 +54,10 @@ _reuse: ContextVar[_RunReuse | None] = ContextVar("mixhound_run_reuse", default=
 
 @contextmanager
 def run_reuse(
-    investigation_id: UUID | None, *, refresh: bool, hit: Callable[[str], None]
+    research_context_id: UUID | None, *, refresh: bool, hit: Callable[[str], None]
 ) -> Iterator[None]:
     """Apply reuse and freshness settings to the run and its awaited tasks."""
-    token = _reuse.set(_RunReuse(investigation_id, refresh, hit))
+    token = _reuse.set(_RunReuse(research_context_id, refresh, hit))
     try:
         yield
     finally:
@@ -86,10 +86,10 @@ def typed_codec[T](
 
 
 def _scoped(space: CacheSpace, key: str, run: _RunReuse) -> tuple[str, str] | None:
-    if space.private and run.investigation_id is None:
+    if space.private and run.research_context_id is None:
         return None
     if space.private:
-        return f"investigation-{space.name}", f"{run.investigation_id}:{key}"
+        return f"investigation-{space.name}", f"{run.research_context_id}:{key}"
     return space.name, key
 
 

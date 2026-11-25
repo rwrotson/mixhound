@@ -6,7 +6,13 @@ from uuid import UUID
 from mixhound.memory.context import RunHistory
 from mixhound.models.domain import DiscoveryRun, DiscoveryRunInput, DiscoveryTrack, SonicProfile
 from mixhound.services.budgets import DEPTH_BUDGETS, DepthBudget
-from mixhound.services.exclusions import Exclusions, history_key, identifier_keys, identity_keys
+from mixhound.services.exclusions import (
+    Exclusions,
+    artist_recordings,
+    history_key,
+    identifier_keys,
+    identity_keys,
+)
 from mixhound.services.identity import canonical_name, normalize
 from mixhound.services.preparation import Preparation, compact_lead
 
@@ -79,7 +85,7 @@ def _bounded_feedback(feedback: list[dict[str, object]]) -> list[dict[str, objec
 def exclusions_from_history(
     history: RunHistory, run_input: DiscoveryRunInput | None = None
 ) -> Exclusions:
-    """Recordings and artists proposed by any earlier run."""
+    """Recordings and artists proposed by earlier runs in scope."""
     blocked_upgrades = {
         key for prior in history.runs for track in prior.results for key in identity_keys(track)
     }
@@ -99,14 +105,14 @@ def exclusions_from_history(
             known.update(link.url for link in track.listening_links)
             known.update(path.source_url for path in track.discovery_paths if path.source_url)
     return Exclusions(
+        prior_artist_recordings=artist_recordings(
+            history.tracks, lambda track: {normalize(canonical_name(track.artist))}
+        ),
         prior_keys=frozenset(
             history_key(track.artist, track.title, track.version_qualifier)
             for track in history.tracks
         ),
         prior_urls={key: frozenset(values) for key, values in urls.items()},
-        prior_artists=frozenset(
-            normalize(canonical_name(track.artist)) for track in history.tracks
-        ),
         upgrade_keys=frozenset(upgrades - blocked_upgrades),
         prior_identifiers=frozenset(
             key

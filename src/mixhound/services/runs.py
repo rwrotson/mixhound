@@ -5,10 +5,15 @@ from collections.abc import AsyncIterator, Callable
 from typing import Protocol
 from uuid import UUID
 
-from mixhound.memory.context import RunHistory, feedback_snapshot, run_history
+from mixhound.memory.context import (
+    RunHistory,
+    feedback_snapshot,
+    repeat_investigations,
+    run_history,
+)
 from mixhound.memory.repository import (
     DiagnosticsRepository,
-    InvestigationResearchRepository,
+    ResearchRecordRepository,
     RunRepository,
     SessionRepository,
 )
@@ -20,15 +25,15 @@ from mixhound.models.domain import (
     SonicProfile,
     now_utc,
 )
-from mixhound.models.investigation_research import InvestigationResearch, ResearchStage
 from mixhound.models.research import ResearchOutput
+from mixhound.models.research_artifacts import ResearchRecord, ResearchStage
 from mixhound.models.responses import DebugCandidatesOut
 from mixhound.models.state import RunProgress, RunStatusEvent
 from mixhound.services.cache import run_reuse
 from mixhound.services.errors import ConflictError, InvalidInputError
 from mixhound.services.exclusions import metadata_key
-from mixhound.services.investigations import InvestigationGraphs, InvestigationService
 from mixhound.services.ports import RunQueue
+from mixhound.services.research_contexts import ResearchContextGraphs, ResearchContextService
 from mixhound.services.research_reuse import reference_keys, research_intent
 from mixhound.services.run_events import RunEvents
 from mixhound.services.run_state import RunState
@@ -74,9 +79,9 @@ class RunService:
         executor: RunExecutor,
         *,
         events: RunEvents,
-        investigations: InvestigationService | None = None,
-        graphs: InvestigationGraphs | None = None,
-        research: InvestigationResearchRepository | None = None,
+        research_contexts: ResearchContextService | None = None,
+        graphs: ResearchContextGraphs | None = None,
+        research: ResearchRecordRepository | None = None,
         owner: bool = True,
         trace_factory: Callable[[str], RunTrace] | None = None,
         debug_reader: Callable[[UUID], DebugCandidatesOut] | None = None,
@@ -90,7 +95,7 @@ class RunService:
         self.queue = queue
         self.executor = executor
         self.events = events
-        self.investigations = investigations
+        self.research_contexts = research_contexts
         self.graphs = graphs
         self.research = research
         # False when another process owns the stored runs: this one must not change them.
@@ -112,7 +117,7 @@ class RunService:
         """Whether new runs are accepted."""
         return self.owner and not self.closing
 
-    async def create(
+    async def create(  # noqa: PLR0913 - keep project history and refresh optional for callers
         self,
         session_id: UUID,
         instructions: str,
@@ -120,6 +125,7 @@ class RunService:
         settings: DiscoverySettings,
         *,
         refresh: bool = False,
+        project_investigation_ids: list[UUID] | None = None,
     ) -> DiscoveryRun:
         """Snapshot the session's feedback and queue a new run."""
         async with self.lock:
@@ -143,7 +149,10 @@ class RunService:
                         [item for item in references if item.polarity != "neutral"]
                     ),
                     instructions=instructions.strip(),
-                    settings=settings,
+                    settings=settings.model_copy(deep=True),
+                    repeat_investigation_ids=repeat_investigations(
+                        session_id, settings.repeat_scope, project_investigation_ids
+                    ),
                     feedback=await feedback_snapshot(self.runs, session),
                     refinement=bool(session.run_ids),
                     refresh=refresh,
@@ -152,8 +161,8 @@ class RunService:
             # The job waits for this lock, so it starts only after the run is stored.
             position = await self.queue.submit(run.id, lambda: self._execute(run.id))
             try:
-                if self.investigations is not None:
-                    await self.investigations.attach(session)
+                if self.research_contexts is not None:
+                    await self.research_contexts.attach(session)
                 await self.runs.save(run)
                 session.run_ids.append(run.id)
                 session.updated_at = now_utc()
@@ -306,23 +315,23 @@ class RunService:
             self.events.emit(run)
             observe("run.running", status=run.status)
             session = await require_session(self.sessions, run.session_id)
-            history = await run_history(self.sessions, self.runs, run)
-            state.investigation_id = session.investigation_id
+            state.research_context_id = session.research_context_id
+            history = await run_history(self.sessions, self.runs, run, state.research_context_id)
             await self._load_research(state, history)
             state.checkpoint = lambda: self._save_research(state)
-            if self.graphs is not None and state.investigation_id is not None:
+            if self.graphs is not None and state.research_context_id is not None:
                 try:
-                    state.investigation_graph = await self.graphs.load(
-                        state.investigation_id, history, session.id
+                    state.research_context_graph = await self.graphs.load(
+                        state.research_context_id, history
                     )
                 except Exception:
-                    log.exception("investigation_graph_read_failed run=%s", run.id)
+                    log.exception("research_context_graph_read_failed run=%s", run.id)
             observe(
                 "run.context",
                 history=history,
                 prior_research=state.prior_research,
-                investigation_id=state.investigation_id,
-                graph=state.investigation_graph,
+                research_context_id=state.research_context_id,
+                graph=state.research_context_graph,
             )
         except asyncio.CancelledError:
             run.status, run.finished_at = "cancelled", now_utc()
@@ -333,21 +342,17 @@ class RunService:
             run.failure_message = f"{type(error).__name__}: {error}"[:500]
             run.finished_at = now_utc()
             return {}
-        with run_reuse(state.investigation_id, refresh=run.input.refresh, hit=state.reused):
+        with run_reuse(state.research_context_id, refresh=run.input.refresh, hit=state.reused):
             return await self.executor.execute(state, history)
 
     async def _load_research(self, state: RunState, history: RunHistory) -> None:
-        project = state.investigation_id
+        project = state.research_context_id
         if self.research is None or project is None or state.run.input.refresh:
             return
-        prior = sorted(history.runs, key=lambda item: item.created_at, reverse=True)
+        prior = sorted(history.research_runs, key=lambda item: item.created_at, reverse=True)
         current = set(reference_keys(state.run).values())
         deep = state.run.input.settings.depth == "deep"
-        references = {
-            run.id: reference_keys(run)
-            for run in prior
-            if history.investigations.get(run.session_id) == project
-        }
+        references = {run.id: reference_keys(run) for run in prior}
         matching = {
             run_id for run_id, keys in references.items() if current.intersection(keys.values())
         }
@@ -366,7 +371,7 @@ class RunService:
             log.exception("investigation_research_read_failed run=%s", state.run.id)
 
     async def _save_research(self, state: RunState) -> None:
-        project = state.investigation_id
+        project = state.research_context_id
         if self.research is None or project is None:
             return
         stages = dict(state.research_stages)
@@ -380,7 +385,7 @@ class RunService:
         if not stages and state.run.input.settings.depth != "deep":
             return
         run = state.run
-        record = InvestigationResearch(
+        record = ResearchRecord(
             run_id=run.id,
             intent=research_intent(run),
             references=reference_keys(run),
@@ -406,12 +411,12 @@ class RunService:
         saved = await self._store(run)
         if saved:
             await self._save_research(state)
-        if saved and self.graphs is not None and state.investigation_id is not None:
+        if saved and self.graphs is not None and state.research_context_id is not None:
             try:
-                await self.graphs.save(state.investigation_id, run, state.observed_graph)
+                await self.graphs.save(state.research_context_id, run, state.observed_graph)
             except Exception:
                 observe("run.graph_write_failed")
-                log.exception("investigation_graph_write_failed run=%s", run.id)
+                log.exception("research_context_graph_write_failed run=%s", run.id)
         self._close_trace(run, saved)
 
     def _close_trace(self, run: DiscoveryRun, saved: bool) -> None:

@@ -118,7 +118,7 @@ def test_history_becomes_exclusions_and_a_count() -> None:
     assert payload(prompt)["previous_recordings"] == 1
     assert metadata_key(old) not in prompt
     assert exclusions == exclusions_from_history(history)
-    assert exclusions.prior_artists == frozenset({"duster"})
+    assert exclusions.prior_artist_recordings.keys() == {"duster"}
 
 
 def test_off_references_are_left_out_of_prompts() -> None:

@@ -6,6 +6,7 @@ import pytest
 
 from mixhound.infrastructure.queue import AsyncioRunQueue, QueueRejectedError
 from mixhound.infrastructure.storage.memory import MemoryRuns
+from mixhound.memory.context import RunHistory
 from mixhound.models.domain import (
     DiscoveryReference,
     DiscoveryRun,
@@ -13,8 +14,12 @@ from mixhound.models.domain import (
     DiscoverySettings,
     DiscoveryTrack,
     FeedbackEvent,
+    RepeatScope,
 )
 from mixhound.models.state import RunProgress, RunStatusEvent
+from mixhound.services.context import exclusions_from_history
+from mixhound.services.evidence.screening import exclusion_reason
+from mixhound.services.run_state import RunState
 from mixhound.services.run_trace import RunTrace, TraceEvent
 from mixhound.services.runs import (
     InvalidResearchInputError,
@@ -483,3 +488,72 @@ async def test_follow_flushes_events_emitted_while_untracking() -> None:
 async def test_follow_of_an_unknown_run_is_not_found() -> None:
     with pytest.raises(RunNotFoundError):
         await Harness().service.follow(uuid4())
+
+
+@pytest.mark.parametrize(
+    ("scope", "fresh", "expected"),
+    [
+        ("project", False, {"Own", "Project"}),
+        ("project", True, {"Project"}),
+        ("investigation", False, {"Own"}),
+        ("investigation", True, set()),
+    ],
+)
+async def test_repeat_scope_snapshots_project_membership(
+    scope: RepeatScope, fresh: bool, expected: set[str]
+) -> None:
+    observed: dict[str, str | None] = {}
+
+    class CheckingExecutor(FakeExecutor):
+        async def execute(self, state: RunState, history: RunHistory) -> dict[str, object]:
+            run_input = state.run.input
+            exclusions = exclusions_from_history(history, run_input)
+            for artist in ("Own", "Project", "Other project"):
+                for title in ("Original", "Different song"):
+                    track = DiscoveryTrack(artist=artist, title=title)
+                    observed[f"{artist}: {title}"] = exclusion_reason(track, run_input, exclusions)
+            return await super().execute(state, history)
+
+    harness = Harness(executor=CheckingExecutor())
+    reference = positive()
+    current = await harness.session(reference)
+    project = await harness.session(reference)
+    other = await harness.session(reference)
+    for investigation, artist in ((current, "Own"), (project, "Project"), (other, "Other project")):
+        if fresh and investigation.id == current.id:
+            continue
+        previous = DiscoveryRun(
+            session_id=investigation.id,
+            input=DiscoveryRunInput(),
+            status="completed",
+            results=[DiscoveryTrack(artist=artist, title="Original")],
+        )
+        investigation.run_ids.append(previous.id)
+        await harness.sessions.save(investigation)
+        await harness.runs.save(previous)
+
+    project_ids = [project.id, current.id, project.id]
+    settings = DiscoverySettings(repeat_scope=scope, exclude_previously_proposed_artists=True)
+    run = await harness.service.create(
+        current.id,
+        "More",
+        [reference],
+        settings,
+        refresh=fresh,
+        project_investigation_ids=project_ids,
+    )
+    project_ids[:] = [other.id]
+    settings.repeat_scope = "project" if scope == "investigation" else "investigation"
+    await harness.idle()
+
+    saved = await stored(harness, run.id)
+    assert saved.input.settings.repeat_scope == scope
+    assert saved.input.repeat_investigation_ids == (
+        (current.id, project.id) if scope == "project" else (current.id,)
+    )
+    assert {
+        key for key, reason in observed.items() if reason == "Previously proposed recording"
+    } == {f"{artist}: Original" for artist in expected}
+    assert {key for key, reason in observed.items() if reason == "Previously proposed artist"} == {
+        f"{artist}: Different song" for artist in expected
+    }

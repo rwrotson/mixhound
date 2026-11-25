@@ -8,7 +8,7 @@ from mixhound.models.domain import (
     DiscoveryRunInput,
     DiscoverySettings,
 )
-from mixhound.models.investigation_research import InvestigationResearch
+from mixhound.models.research_artifacts import ResearchRecord
 from mixhound.services.agentic import AgenticWorkspace, RunServices
 from mixhound.services.audio import AudioAnalyzer, AudioMatcher
 from mixhound.services.exclusions import Exclusions
@@ -69,7 +69,7 @@ def workspace(
     outcomes: dict[str, Outcome] | None = None,
     audio: AudioAnalyzer | None = None,
     cancelled: bool = False,
-    prior: list[InvestigationResearch] | None = None,
+    prior: list[ResearchRecord] | None = None,
     **settings: object,
 ) -> tuple[AgenticWorkspace, FakeCatalog, FakeAgents]:
     catalog = catalog or FakeCatalog(dict(RECORDINGS))

@@ -16,11 +16,11 @@ from mixhound.infrastructure.storage.records import ACTIVE_STATUSES, check_run_u
 from mixhound.models.domain import (
     DiscoveryIndex,
     DiscoveryRun,
-    DiscoverySession,
     DiscoverySettings,
     Investigation,
+    ResearchContext,
 )
-from mixhound.models.investigation_research import InvestigationResearch
+from mixhound.models.research_artifacts import ResearchRecord
 from mixhound.services.errors import ConflictError
 from mixhound.services.graph.snapshot import GraphSnapshot
 
@@ -89,38 +89,38 @@ class FileStore:
         return await asyncio.to_thread(locked)
 
 
-class FileInvestigations:
-    """Investigation metadata stored alongside each project's graph."""
+class FileResearchContexts:
+    """ResearchContext metadata stored alongside each project's graph."""
 
     def __init__(self, store: FileStore) -> None:
         self.store = store
         self.directory = store.root / "investigations"
 
-    def _path(self, investigation_id: UUID) -> Path:
-        return self.directory / str(investigation_id) / "investigation.json"
+    def _path(self, research_context_id: UUID) -> Path:
+        return self.directory / str(research_context_id) / "investigation.json"
 
-    async def list(self) -> list[Investigation]:
+    async def list(self) -> list[ResearchContext]:
         """Read every investigation in creation order."""
 
-        def read() -> list[Investigation]:
-            investigations = (
-                self.store.read(path, Investigation)
+        def read() -> list[ResearchContext]:
+            research_contexts = (
+                self.store.read(path, ResearchContext)
                 for path in self.directory.glob("*/investigation.json")
             )
             return sorted(
-                (item for item in investigations if item is not None),
+                (item for item in research_contexts if item is not None),
                 key=lambda item: (item.created_at, item.id),
             )
 
         return await self.store.run(read)
 
-    async def get(self, investigation_id: UUID) -> Investigation | None:
+    async def get(self, research_context_id: UUID) -> ResearchContext | None:
         """Read the metadata of the requested investigation."""
         return await self.store.run(
-            lambda: self.store.read(self._path(investigation_id), Investigation)
+            lambda: self.store.read(self._path(research_context_id), ResearchContext)
         )
 
-    async def save(self, investigation: Investigation) -> None:
+    async def save(self, investigation: ResearchContext) -> None:
         """Atomically store the metadata of an investigation."""
         await self.store.run(
             lambda: self.store.write(
@@ -129,57 +129,57 @@ class FileInvestigations:
         )
 
 
-class FileInvestigationGraphs:
+class FileResearchContextGraphs:
     """Store each investigation's observations in one durable snapshot."""
 
     def __init__(self, store: FileStore) -> None:
         self.store = store
         self.locks: WeakValueDictionary[UUID, asyncio.Lock] = WeakValueDictionary()
 
-    def _path(self, investigation_id: UUID) -> Path:
-        return self.store.root / "investigations" / str(investigation_id) / "graph.json"
+    def _path(self, research_context_id: UUID) -> Path:
+        return self.store.root / "investigations" / str(research_context_id) / "graph.json"
 
-    def _read(self, investigation_id: UUID) -> GraphSnapshot:
-        return self.store.read(self._path(investigation_id), GraphSnapshot) or GraphSnapshot()
+    def _read(self, research_context_id: UUID) -> GraphSnapshot:
+        return self.store.read(self._path(research_context_id), GraphSnapshot) or GraphSnapshot()
 
-    async def get(self, investigation_id: UUID) -> GraphSnapshot:
+    async def get(self, research_context_id: UUID) -> GraphSnapshot:
         """Read a fresh snapshot from disk."""
-        return await self.store.run(lambda: self._read(investigation_id))
+        return await self.store.run(lambda: self._read(research_context_id))
 
-    async def update(self, investigation_id: UUID, change: Callable[[GraphSnapshot], None]) -> None:
+    async def update(
+        self, research_context_id: UUID, change: Callable[[GraphSnapshot], None]
+    ) -> None:
         """Merge observations without overwriting concurrent changes."""
 
         def write() -> None:
-            snapshot = self._read(investigation_id)
+            snapshot = self._read(research_context_id)
             change(snapshot)
-            self.store.write(self._path(investigation_id), snapshot.model_dump_json())
+            self.store.write(self._path(research_context_id), snapshot.model_dump_json())
 
-        lock = self.locks.setdefault(investigation_id, asyncio.Lock())
+        lock = self.locks.setdefault(research_context_id, asyncio.Lock())
         async with lock:
             await self.store.run(write)
 
 
-class FileInvestigationResearch:
+class FileResearchRecords:
     """Store one artifact file per run beneath its investigation."""
 
     def __init__(self, store: FileStore) -> None:
         self.store = store
 
-    def _path(self, investigation_id: UUID, run_id: UUID) -> Path:
-        directory = self.store.root / "investigations" / str(investigation_id) / "research"
+    def _path(self, research_context_id: UUID, run_id: UUID) -> Path:
+        directory = self.store.root / "investigations" / str(research_context_id) / "research"
         return directory / f"{run_id}.json"
 
-    async def read(
-        self, investigation_id: UUID, run_ids: list[UUID]
-    ) -> list[InvestigationResearch]:
+    async def read(self, research_context_id: UUID, run_ids: list[UUID]) -> list[ResearchRecord]:
         """Load available, valid artifacts in the requested order."""
 
-        def read() -> list[InvestigationResearch]:
+        def read() -> list[ResearchRecord]:
             records = []
             for run_id in run_ids:
                 try:
                     record = self.store.read(
-                        self._path(investigation_id, run_id), InvestigationResearch
+                        self._path(research_context_id, run_id), ResearchRecord
                     )
                 except StoredDataError:
                     continue
@@ -189,13 +189,13 @@ class FileInvestigationResearch:
 
         return await self.store.run(read)
 
-    async def write(self, investigation_id: UUID, record: InvestigationResearch) -> None:
+    async def write(self, research_context_id: UUID, record: ResearchRecord) -> None:
         """Atomically store the run artifact."""
-        path = self._path(investigation_id, record.run_id)
+        path = self._path(research_context_id, record.run_id)
 
         def write() -> None:
             try:
-                older = self.store.read(path, InvestigationResearch)
+                older = self.store.read(path, ResearchRecord)
             except StoredDataError:
                 older = None
             merged = record.with_progress_from(older) if older is not None else record
@@ -230,29 +230,29 @@ class FileSessions:
 
         await self.store.run(save)
 
-    async def list(self) -> list[DiscoverySession]:
+    async def list(self) -> list[Investigation]:
         """Return every session, oldest first."""
 
-        def read() -> list[DiscoverySession]:
+        def read() -> list[Investigation]:
             found = (
-                self.store.read(self._path(item), DiscoverySession)
+                self.store.read(self._path(item), Investigation)
                 for item in self._index().session_ids
             )
             return [session for session in found if session is not None]
 
         return await self.store.run(read)
 
-    async def get(self, session_id: UUID) -> DiscoverySession | None:
+    async def get(self, session_id: UUID) -> Investigation | None:
         """Return a session, or None when it does not exist."""
-        return await self.store.run(
-            lambda: self.store.read(self._path(session_id), DiscoverySession)
-        )
+        return await self.store.run(lambda: self.store.read(self._path(session_id), Investigation))
 
-    async def save(self, session: DiscoverySession) -> None:
+    async def save(self, session: Investigation) -> None:
         """Create or replace a session; the session file is written before the index."""
 
         def save() -> None:
-            self.store.write(self._path(session.id), session.model_dump_json(indent=2))
+            self.store.write(
+                self._path(session.id), session.model_dump_json(indent=2, by_alias=True)
+            )
             index = self._index()
             if session.id not in index.session_ids:
                 index.session_ids.append(session.id)

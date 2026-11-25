@@ -5,7 +5,7 @@ import pytest
 from tests.support.agentic import LOW, workspace
 
 from mixhound.models.domain import DiscoveryReference
-from mixhound.models.investigation_research import Exploration
+from mixhound.models.research_artifacts import Exploration
 from mixhound.services.graph import build
 from mixhound.services.graph.browse import MAX_GRAPH_TEXT, neighbors
 from mixhound.services.graph.build import (

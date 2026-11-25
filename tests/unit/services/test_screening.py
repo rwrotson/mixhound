@@ -62,7 +62,7 @@ def test_duplicates_references_and_history_are_dropped() -> None:
     settings = DiscoverySettings(
         exclude_reference_artists=True, exclude_previously_proposed_artists=True
     )
-    exclusions = Exclusions(prior_artists=frozenset({"codeine"}))
+    exclusions = Exclusions(prior_artist_recordings={"codeine": []})
 
     result, rejections = screen(
         track(),

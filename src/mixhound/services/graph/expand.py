@@ -4,7 +4,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 
 from mixhound.models.domain import DiscoveryReference
-from mixhound.models.investigation_research import BranchYield, Exploration, ExplorationLead
+from mixhound.models.research_artifacts import BranchYield, Exploration, ExplorationLead
 from mixhound.services.graph.build import (
     ARTIST,
     FAN_OUT,

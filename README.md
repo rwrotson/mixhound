@@ -42,7 +42,19 @@ echo 'MIXHOUND_SEARCH__SEARXNG_URL=http://localhost:8888' >> .env
 
 SearXNG sends queries to its upstream engines from your IP and spaces them using `MIXHOUND_SEARCH__SEARXNG_MIN_INTERVAL`.
 
-Discovery reuses past research and search results within the session's investigation. Public catalog data and page checks can also be shared between investigations. Set `"refresh": true` when creating a run to redo the research it needs and fetch fresh answers for the sources it visits.
+## Discovery API
+
+Create and read investigations at `/api/v1/discovery/investigations`.
+An investigation holds a named chain of runs, references and feedback. A new
+investigation can share an existing graph and saved research by passing its
+`research_context_id`. Set `refresh` on a run to redo its research and fetch
+fresh answers from the sources it visits.
+
+Queue a run on `/api/v1/discovery/investigations/{investigation_id}/runs`.
+The default `settings.repeat_scope` of `project` checks earlier proposals from
+the investigation IDs supplied in `project_investigation_ids`. The current
+investigation always counts. Use `investigation` for its history alone.
+Clients can check for support at `/api/v1/discovery/capabilities`.
 
 ## Run observability
 

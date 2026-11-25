@@ -4,18 +4,18 @@ from mixhound.memory.repository import RunRepository, SessionRepository
 from mixhound.models.domain import (
     DiscoveryReference,
     DiscoveryRun,
-    DiscoverySession,
     DiscoverySettings,
     FeedbackEvent,
     FeedbackState,
+    Investigation,
     Polarity,
     now_utc,
 )
 from mixhound.services.errors import InvalidInputError, NotFoundError
 from mixhound.services.identity import parse_manual_references
-from mixhound.services.investigations import InvestigationService
 from mixhound.services.pages import PageInspector, PageRecording
 from mixhound.services.ports import FetchError
+from mixhound.services.research_contexts import ResearchContextService
 
 
 class SessionNotFoundError(NotFoundError):
@@ -46,7 +46,7 @@ class URLResolveError(InvalidInputError):
     """A public URL does not describe a recording that could be read."""
 
 
-async def require_session(sessions: SessionRepository, session_id: UUID) -> DiscoverySession:
+async def require_session(sessions: SessionRepository, session_id: UUID) -> Investigation:
     """Return a session or raise SessionNotFoundError."""
     session = await sessions.get(session_id)
     if session is None:
@@ -70,18 +70,18 @@ class SessionService:
         sessions: SessionRepository,
         runs: RunRepository,
         inspector: PageInspector,
-        investigations: InvestigationService,
+        research_contexts: ResearchContextService,
     ) -> None:
         self.sessions = sessions
         self.runs = runs
         self.inspector = inspector
-        self.investigations = investigations
+        self.research_contexts = research_contexts
 
-    async def list_all(self) -> list[DiscoverySession]:
+    async def list_all(self) -> list[Investigation]:
         """Return every session, oldest first."""
         return await self.sessions.list()
 
-    async def get(self, session_id: UUID) -> DiscoverySession:
+    async def get(self, session_id: UUID) -> Investigation:
         """Return one session."""
         return await require_session(self.sessions, session_id)
 
@@ -92,25 +92,25 @@ class SessionService:
         references: list[DiscoveryReference],
         settings: DiscoverySettings | None,
         *,
-        investigation_id: UUID | None = None,
-    ) -> DiscoverySession:
+        research_context_id: UUID | None = None,
+    ) -> Investigation:
         """Create a session; without settings it starts from the defaults."""
-        session = DiscoverySession(
+        session = Investigation(
             name=name,
             instructions=instructions,
             references=references,
             settings=settings if settings is not None else await self.sessions.default_settings(),
         )
         investigation = (
-            await self.investigations.create(name)
-            if investigation_id is None
-            else await self.investigations.get(investigation_id)
+            await self.research_contexts.create(name)
+            if research_context_id is None
+            else await self.research_contexts.get(research_context_id)
         )
-        session.investigation_id = investigation.id
+        session.research_context_id = investigation.id
         await self.sessions.save(session)
         return session
 
-    async def rename(self, session_id: UUID, name: str) -> DiscoverySession:
+    async def rename(self, session_id: UUID, name: str) -> Investigation:
         """Rename a session."""
         session = await self.get(session_id)
         session.name = name
@@ -125,17 +125,13 @@ class SessionService:
         await self.sessions.save_default_settings(settings)
         return settings
 
-    async def add_reference(
-        self, session_id: UUID, reference: DiscoveryReference
-    ) -> DiscoverySession:
+    async def add_reference(self, session_id: UUID, reference: DiscoveryReference) -> Investigation:
         """Validate and append one reference."""
         session = await self._checked_reference(session_id, reference)
         session.references.append(reference)
         return await self._save(session)
 
-    async def add_manual(
-        self, session_id: UUID, lines: str, polarity: Polarity
-    ) -> DiscoverySession:
+    async def add_manual(self, session_id: UUID, lines: str, polarity: Polarity) -> Investigation:
         """Parse typed `Artist — Track` lines and append their references."""
         session = await self.get(session_id)
         try:
@@ -150,7 +146,7 @@ class SessionService:
 
     async def update_reference(
         self, session_id: UUID, reference: DiscoveryReference
-    ) -> DiscoverySession:
+    ) -> Investigation:
         """Replace an existing reference after checking its target."""
         session = await self._checked_reference(session_id, reference)
         for index, item in enumerate(session.references):
@@ -159,7 +155,7 @@ class SessionService:
                 return await self._save(session)
         raise SessionReferenceNotFoundError("Reference not found")
 
-    async def delete_reference(self, session_id: UUID, reference_id: UUID) -> DiscoverySession:
+    async def delete_reference(self, session_id: UUID, reference_id: UUID) -> Investigation:
         """Delete one reference."""
         session = await self.get(session_id)
         before = len(session.references)
@@ -199,7 +195,7 @@ class SessionService:
 
     async def _checked_reference(
         self, session_id: UUID, reference: DiscoveryReference
-    ) -> DiscoverySession:
+    ) -> Investigation:
         """Load the session and check that the reference's target exists."""
         session = await self.get(session_id)
         if reference.kind == "previous_result" and not await self._has_result(
@@ -210,7 +206,7 @@ class SessionService:
             raise InvalidSessionReferenceError("URL is required")
         return session
 
-    async def _has_result(self, session: DiscoverySession, track_id: UUID | None) -> bool:
+    async def _has_result(self, session: Investigation, track_id: UUID | None) -> bool:
         """Whether a run of the session published the track."""
         if track_id is None:
             return False
@@ -220,7 +216,7 @@ class SessionService:
                 return True
         return False
 
-    async def _save(self, session: DiscoverySession) -> DiscoverySession:
+    async def _save(self, session: Investigation) -> Investigation:
         """Store a changed session with a fresh update time."""
         session.updated_at = now_utc()
         await self.sessions.save(session)

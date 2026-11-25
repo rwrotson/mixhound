@@ -9,8 +9,18 @@ MAX_FEEDBACK_TEXT = 1000
 MAX_FEEDBACK_TAGS = 20
 
 
+class InvestigationIn(BaseModel):
+    """A new investigation with optional settings and a shared research context."""
+
+    name: str = Field(min_length=1)
+    research_context_id: UUID | None = None
+    instructions: str = ""
+    references: list[DiscoveryReference] = Field(default_factory=list)
+    settings: DiscoverySettings | None = None
+
+
 class SessionIn(BaseModel):
-    """A new session; without settings it starts from the default settings."""
+    """A legacy investigation request whose investigation_id names the research context."""
 
     name: str = Field(min_length=1)
     investigation_id: UUID | None = None
@@ -19,8 +29,8 @@ class SessionIn(BaseModel):
     settings: DiscoverySettings | None = None
 
 
-class InvestigationIn(BaseModel):
-    """The title of a new investigation."""
+class ResearchContextIn(BaseModel):
+    """The title of a new research context."""
 
     title: str = Field(min_length=1)
 
@@ -61,6 +71,7 @@ class RunRequest(BaseModel):
     references: list[DiscoveryReference]
     settings: DiscoverySettings
     refresh: bool = False
+    project_investigation_ids: list[UUID] | None = None
 
 
 class FeedbackIn(BaseModel):

@@ -2,7 +2,9 @@ from datetime import UTC, datetime
 from typing import Literal
 from uuid import UUID, uuid4
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+type RepeatScope = Literal["project", "investigation"]
 
 # Whether a reference or a marked result is an example to follow, one to avoid, or off.
 type Polarity = Literal["positive", "negative", "neutral"]
@@ -68,6 +70,7 @@ class DiscoverySettings(Record):
     excluded_artists: list[str] = Field(default_factory=list)
     exclude_reference_artists: bool = False
     exclude_previously_proposed_artists: bool = False
+    repeat_scope: RepeatScope = "project"
 
     @field_validator("model", "helper_model", mode="before")
     @classmethod
@@ -269,6 +272,7 @@ class DiscoveryRunInput(Record):
     settings: DiscoverySettings = Field(default_factory=DiscoverySettings)
     refinement: bool = False
     refresh: bool = False
+    repeat_investigation_ids: tuple[UUID, ...] = ()
 
 
 class DiscoveryRun(DatedRecord):
@@ -286,6 +290,11 @@ class DiscoveryRun(DatedRecord):
     metrics: RunMetrics | None = None
     # Research stopped at its time or cost limit; results come from its interim notes.
     partial: bool = False
+
+    @property
+    def investigation_id(self) -> UUID:
+        """The investigation that owns this run."""
+        return self.session_id
 
     @field_validator("finished_at")
     @classmethod
@@ -363,23 +372,30 @@ class FeedbackState(Record):
             (self.polarity, self.weight), self.skipped = legacy_mark(event.rating), False
 
 
-class Investigation(DatedRecord):
-    """A research project that can span several sessions."""
+class ResearchContext(DatedRecord):
+    """A research context shared by one or more investigations."""
 
     title: str = Field(min_length=1)
 
 
-class DiscoverySession(DatedRecord):
+class Investigation(DatedRecord):
     """A named set of references, instructions and settings, with its runs and feedback."""
 
+    model_config = ConfigDict(validate_by_name=True)
+
     name: str
-    investigation_id: UUID | None = None
+    research_context_id: UUID | None = Field(default=None, alias="investigation_id")
     references: list[DiscoveryReference] = Field(default_factory=list)
     instructions: str = ""
     settings: DiscoverySettings = Field(default_factory=DiscoverySettings)
     run_ids: list[UUID] = Field(default_factory=list)
     feedback_events: list[FeedbackEvent] = Field(default_factory=list)
     updated_at: datetime = Field(default_factory=now_utc)
+
+    @property
+    def investigation_id(self) -> UUID | None:
+        """Research context ID in legacy session responses."""
+        return self.research_context_id
 
     @field_validator("updated_at")
     @classmethod
@@ -394,6 +410,9 @@ class DiscoverySession(DatedRecord):
             if event.track_id == track_id:
                 state.apply(event)
         return state
+
+
+DiscoverySession = Investigation
 
 
 class DiscoveryIndex(Record):

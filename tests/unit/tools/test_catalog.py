@@ -39,11 +39,11 @@ async def test_describe_stops_at_its_cap() -> None:
     assert len(catalog.calls) == MAX_DESCRIBED
 
 
-async def test_describe_skips_a_shown_cover_before_catalog_io() -> None:
+async def test_describe_skips_a_published_cover_before_catalog_io() -> None:
     catalog = FakeCatalog()
     deps = tool_deps(catalog=catalog)
     key = history_key("Low", "Words")
-    deps.state.exclusions = Exclusions(prior_keys=frozenset({key}), upgrade_keys=frozenset({key}))
+    deps.state.exclusions = Exclusions(prior_keys=frozenset({key}))
 
     result = await describe_recording(context(deps), "Low", "Words (Cover)")
 
@@ -51,3 +51,12 @@ async def test_describe_skips_a_shown_cover_before_catalog_io() -> None:
     assert not catalog.calls
     await describe_recording(context(deps), "Low", "Words", "live")
     assert len(catalog.calls) == 1
+
+
+async def test_describe_can_check_a_prior_unverified_lead() -> None:
+    catalog = FakeCatalog({("Low", "Words"): WORDS})
+    deps = tool_deps(catalog=catalog)
+    key = history_key("Low", "Words")
+    deps.state.exclusions = Exclusions(prior_keys=frozenset({key}), upgrade_keys=frozenset({key}))
+
+    assert (await describe_recording(context(deps), "Low", "Words")).startswith("Recording:")

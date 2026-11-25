@@ -3,16 +3,16 @@ from uuid import UUID, uuid4
 
 import pytest
 
-from mixhound.infrastructure.storage.files import FileInvestigationResearch, FileStore
-from mixhound.infrastructure.storage.memory import MemoryInvestigationResearch
+from mixhound.infrastructure.storage.files import FileResearchRecords, FileStore
+from mixhound.infrastructure.storage.memory import MemoryResearchRecords
 from mixhound.memory.context import RunHistory
-from mixhound.memory.repository import InvestigationResearchRepository
+from mixhound.memory.repository import ResearchRecordRepository
 from mixhound.models.domain import DiscoveryReference, DiscoverySettings, now_utc
-from mixhound.models.investigation_research import (
+from mixhound.models.research_artifacts import (
     Exploration,
     ExplorationLead,
-    InvestigationResearch,
     Origin,
+    ResearchRecord,
 )
 from mixhound.services.run_state import RunState
 from tests.support.factories import candidate
@@ -25,10 +25,10 @@ async def test_partial_artifacts_survive_investigation_sessions_and_refresh_bypa
     files: bool,
 ) -> None:
     harness = Harness()
-    repository: InvestigationResearchRepository = (
-        FileInvestigationResearch(FileStore(tmp_path)) if files else MemoryInvestigationResearch()
+    repository: ResearchRecordRepository = (
+        FileResearchRecords(FileStore(tmp_path)) if files else MemoryResearchRecords()
     )
-    harness.service.investigations = harness.investigations
+    harness.service.research_contexts = harness.research_contexts
     harness.service.research = repository
     reference = positive().model_copy(update={"version_qualifier": "Live"})
     original = await harness.session(reference)
@@ -73,10 +73,10 @@ async def test_partial_artifacts_survive_investigation_sessions_and_refresh_bypa
     }
     await repository.write(original.id, artifact.model_copy(update={"references": legacy_keys}))
     shared = await harness.session_service.create(
-        "Shared", "", [reference], None, investigation_id=original.id
+        "Shared", "", [reference], None, research_context_id=original.id
     )
     if files:
-        harness.service.research = FileInvestigationResearch(FileStore(tmp_path))
+        harness.service.research = FileResearchRecords(FileStore(tmp_path))
     await execute(shared.id)
     await execute(unrelated.id)
     await execute(shared.id, refresh=True)
@@ -99,12 +99,12 @@ async def test_partial_artifacts_survive_investigation_sessions_and_refresh_bypa
 async def test_deep_checkpoints_preserve_old_artifacts_and_merge_a_second_save(
     tmp_path: Path, files: bool
 ) -> None:
-    repository: InvestigationResearchRepository = (
-        FileInvestigationResearch(FileStore(tmp_path)) if files else MemoryInvestigationResearch()
+    repository: ResearchRecordRepository = (
+        FileResearchRecords(FileStore(tmp_path)) if files else MemoryResearchRecords()
     )
     project = uuid4()
     run_id = uuid4()
-    old = InvestigationResearch.model_validate(
+    old = ResearchRecord.model_validate(
         {
             "run_id": run_id,
             "intent": "old",
@@ -146,8 +146,8 @@ async def test_deep_checkpoints_preserve_old_artifacts_and_merge_a_second_save(
 
 async def test_deep_exploration_crosses_investigation_sessions_with_different_references() -> None:
     harness = Harness()
-    repository = MemoryInvestigationResearch()
-    harness.service.investigations = harness.investigations
+    repository = MemoryResearchRecords()
+    harness.service.research_contexts = harness.research_contexts
     harness.service.research = repository
     seed = positive()
     other_seed = seed.model_copy(update={"title": "Another song", "id": uuid4()})
@@ -160,8 +160,8 @@ async def test_deep_exploration_crosses_investigation_sessions_with_different_re
             state.exploration.queries.add("new directions")
             assert state.checkpoint is not None
             await state.checkpoint()
-            assert state.investigation_id is not None
-            (saved,) = await repository.read(state.investigation_id, [state.run.id])
+            assert state.research_context_id is not None
+            (saved,) = await repository.read(state.research_context_id, [state.run.id])
             assert saved.exploration.queries == {"new directions"}
             state.run.status = "cancelled"
             state.run.finished_at = now_utc()
@@ -181,7 +181,7 @@ async def test_deep_exploration_crosses_investigation_sessions_with_different_re
 
     await execute(original.id, seed)
     shared = await harness.session_service.create(
-        "Shared", "", [other_seed], None, investigation_id=original.id
+        "Shared", "", [other_seed], None, research_context_id=original.id
     )
     await execute(shared.id, other_seed)
     await execute(shared.id, other_seed, refresh=True)

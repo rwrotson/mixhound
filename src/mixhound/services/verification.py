@@ -460,7 +460,7 @@ class ResultVerifier:
         self, state: RunState, result: DiscoveryResearchResult
     ) -> None:
         """Stop a stale catalog listing from restoring a disproved listening link."""
-        if state.investigation_id is None:
+        if state.research_context_id is None:
             return
 
         async def discard(track: DiscoveryTrack) -> None:
@@ -473,7 +473,7 @@ class ResultVerifier:
 
     async def reuse_links(self, state: RunState, tracks: list[DiscoveryTrack]) -> None:
         """Restore publicly verified links before asking the link-finding model."""
-        if state.investigation_id is None or state.run.input.refresh:
+        if state.research_context_id is None or state.run.input.refresh:
             return
 
         async def restore(track: DiscoveryTrack) -> None:
@@ -531,7 +531,7 @@ class ResultVerifier:
                         state.trust(track, link.url)
             choose_preferred(track)
             observe("candidate.links", candidate=track.id, links=track.listening_links)
-            if state.investigation_id is not None:
+            if state.research_context_id is not None:
                 await self._store_links(track)
 
         await bounded(result.results + result.unverified_leads, confirm)

@@ -1,5 +1,4 @@
 import re
-from collections.abc import Iterable
 
 from mixhound.models.domain import DiscoveryTrack
 from mixhound.services.identity import fold
@@ -21,8 +20,3 @@ def performer_keys(track: DiscoveryTrack) -> set[str]:
         *(fold(name) for name in track.artist_credits if fold(name)),
         *(f"mbid:{identifier.casefold()}" for identifier in track.artist_ids),
     }
-
-
-def known_performers(tracks: Iterable[DiscoveryTrack]) -> frozenset[str]:
-    """Index all artist identities in prior proposals."""
-    return frozenset(key for track in tracks for key in performer_keys(track))

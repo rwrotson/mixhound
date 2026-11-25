@@ -2,48 +2,46 @@ from collections.abc import Callable
 from typing import Protocol
 from uuid import UUID
 
-from mixhound.models.domain import DiscoveryRun, DiscoverySession, DiscoverySettings, Investigation
-from mixhound.models.investigation_research import InvestigationResearch
+from mixhound.models.domain import DiscoveryRun, DiscoverySettings, Investigation, ResearchContext
+from mixhound.models.research_artifacts import ResearchRecord
 
 
-class InvestigationRepository(Protocol):
-    """Stores metadata for investigations."""
+class ResearchContextRepository(Protocol):
+    """Stores metadata for research_contexts."""
 
-    async def list(self) -> list[Investigation]:
+    async def list(self) -> list[ResearchContext]:
         """Return the investigations in creation order."""
         ...
 
-    async def get(self, investigation_id: UUID) -> Investigation | None:
+    async def get(self, research_context_id: UUID) -> ResearchContext | None:
         """Return an investigation, if it exists."""
         ...
 
-    async def save(self, investigation: Investigation) -> None:
+    async def save(self, investigation: ResearchContext) -> None:
         """Store an investigation."""
         ...
 
 
-class InvestigationGraphRepository[Snapshot](Protocol):
+class ResearchContextGraphRepository[Snapshot](Protocol):
     """Atomically reads and updates the observations of one investigation."""
 
-    async def get(self, investigation_id: UUID) -> Snapshot:
+    async def get(self, research_context_id: UUID) -> Snapshot:
         """Read a detached snapshot, empty for a new investigation."""
         ...
 
-    async def update(self, investigation_id: UUID, change: Callable[[Snapshot], None]) -> None:
+    async def update(self, research_context_id: UUID, change: Callable[[Snapshot], None]) -> None:
         """Apply an update to the latest snapshot and commit it atomically."""
         ...
 
 
-class InvestigationResearchRepository(Protocol):
+class ResearchRecordRepository(Protocol):
     """Stores research artifacts separately from temporary diagnostics."""
 
-    async def read(
-        self, investigation_id: UUID, run_ids: list[UUID]
-    ) -> list[InvestigationResearch]:
+    async def read(self, research_context_id: UUID, run_ids: list[UUID]) -> list[ResearchRecord]:
         """Load the corresponding artifacts of an investigation."""
         ...
 
-    async def write(self, investigation_id: UUID, record: InvestigationResearch) -> None:
+    async def write(self, research_context_id: UUID, record: ResearchRecord) -> None:
         """Store a run's stage results and partial notes."""
         ...
 
@@ -59,15 +57,15 @@ class SessionRepository(Protocol):
         """Replace the settings new sessions start from."""
         ...
 
-    async def list(self) -> list[DiscoverySession]:
+    async def list(self) -> list[Investigation]:
         """Return every session, oldest first."""
         ...
 
-    async def get(self, session_id: UUID) -> DiscoverySession | None:
+    async def get(self, session_id: UUID) -> Investigation | None:
         """Return a session, or None when it does not exist."""
         ...
 
-    async def save(self, session: DiscoverySession) -> None:
+    async def save(self, session: Investigation) -> None:
         """Create or replace a session."""
         ...
 

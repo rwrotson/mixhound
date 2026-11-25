@@ -2,8 +2,8 @@ import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 
-from mixhound.models.investigation_research import Origin
 from mixhound.models.research import ResearchCandidate
+from mixhound.models.research_artifacts import Origin
 from mixhound.services.evidence import candidate_key
 from mixhound.services.identity import WantedRecording, recording_key
 from mixhound.services.pages import page_text_matches

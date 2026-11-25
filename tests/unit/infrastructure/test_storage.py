@@ -8,7 +8,7 @@ import pytest
 
 from mixhound.infrastructure.storage.files import (
     FileDiagnostics,
-    FileInvestigations,
+    FileResearchContexts,
     FileRuns,
     FileSessions,
     FileStore,
@@ -23,7 +23,7 @@ from mixhound.models.domain import (
     DiscoverySession,
     DiscoverySettings,
     DiscoveryTrack,
-    Investigation,
+    ResearchContext,
     RunMetrics,
 )
 
@@ -40,13 +40,13 @@ RUNS: list[Factory[RunRepository]] = [
 
 
 async def test_file_investigations_survive_reopening(tmp_path: Path) -> None:
-    first = Investigation(title="First")
-    second = Investigation(title="Second")
-    repository = FileInvestigations(FileStore(tmp_path))
+    first = ResearchContext(title="First")
+    second = ResearchContext(title="Second")
+    repository = FileResearchContexts(FileStore(tmp_path))
     await repository.save(second)
     await repository.save(first)
 
-    reopened = FileInvestigations(FileStore(tmp_path))
+    reopened = FileResearchContexts(FileStore(tmp_path))
     assert await reopened.get(first.id) == first
     assert await reopened.get(uuid4()) is None
     assert await reopened.list() == [first, second]
@@ -54,7 +54,20 @@ async def test_file_investigations_survive_reopening(tmp_path: Path) -> None:
 
 def test_old_session_loads_without_investigation() -> None:
     session = DiscoverySession.model_validate_json('{"name": "Before investigations"}')
-    assert session.investigation_id is None
+    assert session.research_context_id is None
+    context_id = uuid4()
+    old_session = DiscoverySession.model_validate_json(
+        json.dumps({"name": "Linked", "investigation_id": str(context_id)})
+    )
+    assert old_session.research_context_id == context_id
+    assert old_session.model_dump(by_alias=True)["investigation_id"] == context_id
+    old_run = DiscoveryRun.model_validate_json(
+        json.dumps({"session_id": str(session.id), "input": {"settings": {"depth": "deep"}}})
+    )
+    assert old_run.investigation_id == session.id
+    assert old_run.input.settings.depth == "deep"
+    assert old_run.input.settings.repeat_scope == "project"
+    assert old_run.input.repeat_investigation_ids == ()
 
 
 @pytest.mark.parametrize("factory", SESSIONS, ids=["memory", "files"])

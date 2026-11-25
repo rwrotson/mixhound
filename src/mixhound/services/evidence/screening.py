@@ -12,7 +12,7 @@ from mixhound.models.scoring import ScoringWeights
 from mixhound.services.errors import MixhoundError
 from mixhound.services.evidence.scores import selection_score
 from mixhound.services.exclusions import NO_EXCLUSIONS, Exclusions, history_key, identity_keys
-from mixhound.services.identity import normalize
+from mixhound.services.identity import canonical_name, normalize
 from mixhound.services.run_trace import observe_candidate
 
 
@@ -154,7 +154,7 @@ def exclusion_reason(
     """Return why the run settings or the session history exclude a recording."""
     artist = normalize(track.artist)
     return _settings_exclusion(track, artist, run_input.settings) or _repeat_exclusion(
-        artist, identity_keys(track), run_input, exclusions
+        track.artist, identity_keys(track), run_input, exclusions
     )
 
 
@@ -188,11 +188,13 @@ def _repeat_exclusion(
         return "Reference recording"
     if exclusions.blocks(keys):
         return "Previously proposed recording"
-    if settings.exclude_reference_artists and artist in {
+    if settings.exclude_reference_artists and normalize(artist) in {
         normalize(ref.artist) for ref in references
     }:
         return "Reference artist"
-    if settings.exclude_previously_proposed_artists and artist in exclusions.prior_artists:
+    if settings.exclude_previously_proposed_artists and exclusions.blocks_artist(
+        normalize(canonical_name(artist)), keys
+    ):
         return "Previously proposed artist"
     return None
 

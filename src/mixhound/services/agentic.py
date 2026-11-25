@@ -192,7 +192,7 @@ class AgenticWorkspace:
         self._restore_references(references)
 
     def _restore_references(self, references: list[DiscoveryReference]) -> None:
-        snapshot = self.state.investigation_graph
+        snapshot = self.state.research_context_graph
         if snapshot is None:
             return
         loaded = snapshot.restore(self.expansion.graph, self.expansion.pending)
@@ -379,7 +379,7 @@ class AgenticWorkspace:
     ) -> str | None:
         if self.deep and recording is not None and recording.confirmed:
             self.reference_recordings[reference.id] = recording
-        snapshot = self.state.investigation_graph
+        snapshot = self.state.research_context_graph
         if snapshot is not None and recording and recording.confirmed and recording.entity_facts:
             snapshot.restore_identity(self.expansion.graph, recording.entity_facts.entity)
         return self.expansion.seed(reference, recording)

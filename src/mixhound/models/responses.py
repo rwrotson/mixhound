@@ -4,7 +4,13 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from mixhound.models.domain import Polarity, RouteVerification, SonicProfile, StrategyMetrics
+from mixhound.models.domain import (
+    Polarity,
+    RepeatScope,
+    RouteVerification,
+    SonicProfile,
+    StrategyMetrics,
+)
 
 type Effort = Literal["low", "medium", "high", "xhigh", "max", "ultra"]
 
@@ -32,6 +38,7 @@ class SettingsOut(ApiOut):
     excluded_artists: list[str]
     exclude_reference_artists: bool
     exclude_previously_proposed_artists: bool
+    repeat_scope: RepeatScope = "project"
 
 
 class ReferenceOut(ApiOut):
@@ -68,27 +75,39 @@ class FeedbackEventOut(ApiOut):
     enabled: bool
 
 
-class InvestigationOut(ApiOut):
-    """Public metadata for a research project."""
+class ResearchContextOut(ApiOut):
+    """Public metadata for a shared research context."""
 
     id: UUID
     title: str
     created_at: datetime
 
 
-class SessionOut(ApiOut):
-    """A session with its references, settings, runs and feedback."""
+class InvestigationOut(ApiOut):
+    """An investigation with its references, settings, runs and feedback."""
 
     id: UUID
     created_at: datetime
     name: str
-    investigation_id: UUID | None
+    research_context_id: UUID | None
     references: list[ReferenceOut]
     instructions: str
     settings: SettingsOut
     run_ids: list[UUID]
     feedback_events: list[FeedbackEventOut]
     updated_at: datetime
+
+
+class SessionOut(InvestigationOut):
+    """Legacy investigation response with the original research context field."""
+
+    investigation_id: UUID | None
+
+
+class DiscoveryCapabilitiesOut(BaseModel):
+    """Discovery behavior the service can guarantee to callers."""
+
+    project_repeat_scope: Literal[True] = True
 
 
 class SourceOut(ApiOut):
@@ -227,12 +246,12 @@ class RunMetricsOut(ApiOut):
     verification_routes: dict[str, RouteVerification] = Field(default_factory=dict)
 
 
-class RunOut(ApiOut):
+class InvestigationRunOut(ApiOut):
     """One research run."""
 
     id: UUID
     created_at: datetime
-    session_id: UUID
+    investigation_id: UUID
     input: RunInputOut
     status: Literal["queued", "running", "completed", "failed", "cancelled"]
     finished_at: datetime | None
@@ -243,6 +262,12 @@ class RunOut(ApiOut):
     sonic_profile: SonicProfile | None
     metrics: RunMetricsOut | None
     partial: bool
+
+
+class RunOut(InvestigationRunOut):
+    """Legacy run response with its original association field."""
+
+    session_id: UUID
 
 
 class FeedbackStateOut(ApiOut):

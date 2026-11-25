@@ -1,3 +1,4 @@
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 
 from mixhound.models.domain import DiscoveryTrack
@@ -33,24 +34,43 @@ def identity_keys(track: DiscoveryTrack) -> set[str]:
     }
 
 
+def artist_recordings(
+    tracks: Iterable[DiscoveryTrack], artists: Callable[[DiscoveryTrack], set[str]]
+) -> dict[str, list[set[str]]]:
+    """Index a performer's prior recordings by their identities."""
+    index: dict[str, list[set[str]]] = {}
+    for track in tracks:
+        keys = identity_keys(track)
+        for artist in artists(track):
+            index.setdefault(artist, []).append(keys)
+    return index
+
+
 @dataclass(frozen=True)
 class Exclusions:
     """History-derived keys a new recommendation must not repeat."""
 
     prior_keys: frozenset[str] = frozenset()
-    prior_artists: frozenset[str] = frozenset()
     upgrade_keys: frozenset[str] = frozenset()
     prior_identifiers: frozenset[str] = frozenset()
 
+    prior_artist_recordings: dict[str, list[set[str]]] = field(default_factory=dict)
     prior_urls: dict[str, frozenset[str]] = field(default_factory=dict)
-
-    def was_shown(self, keys: set[str]) -> bool:
-        """Check whether any identity was shown in the run history."""
-        return bool(keys & (self.prior_keys | self.prior_identifiers))
 
     def blocks(self, keys: set[str]) -> bool:
         """Check history while permitting an unverified lead to advance once."""
         return bool((keys & self.prior_keys | keys & self.prior_identifiers) - self.upgrade_keys)
+
+    def blocks_artist(
+        self, artist: str, keys: set[str], recordings: dict[str, list[set[str]]] | None = None
+    ) -> bool:
+        """Allow a lead to advance if it is the performer's only previous recording."""
+        index = self.prior_artist_recordings if recordings is None else recordings
+        if artist not in index:
+            return False
+        return not keys & self.upgrade_keys or any(
+            keys.isdisjoint(previous) for previous in index[artist]
+        )
 
     def is_upgrade(self, track: DiscoveryTrack) -> bool:
         """Whether the recording may only return as a verified result."""

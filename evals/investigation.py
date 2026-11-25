@@ -60,9 +60,9 @@ async def investigate(
     )
     async with open_container(settings) as container:
         if not container.runs.ready:
-            raise RuntimeError(f"Investigation storage already in use: {settings.data_dir}")
+            raise RuntimeError(f"ResearchContext storage already in use: {settings.data_dir}")
         session = await _session(container, case_name, case, search)
-        _progress(f"{case_name} investigation={session.investigation_id}")
+        _progress(f"{case_name} investigation={session.research_context_id}")
         for index in range(through):
             if index < len(session.run_ids):
                 run = await container.runs.get(session.run_ids[index])

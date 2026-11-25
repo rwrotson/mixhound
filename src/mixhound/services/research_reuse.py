@@ -3,8 +3,8 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 
 from mixhound.models.domain import DiscoveryRun
-from mixhound.models.investigation_research import Exploration, InvestigationResearch
 from mixhound.models.research import ResearchCandidate
+from mixhound.models.research_artifacts import Exploration, ResearchRecord
 from mixhound.services.cache import fingerprint
 from mixhound.services.evidence import candidate_key, candidate_track, exclusion_reason
 from mixhound.services.exclusions import Exclusions, identity_keys
@@ -63,7 +63,7 @@ class PriorCandidate:
 
 
 def prior_candidates(
-    records: Sequence[InvestigationResearch], run: DiscoveryRun, exclusions: Exclusions
+    records: Sequence[ResearchRecord], run: DiscoveryRun, exclusions: Exclusions
 ) -> dict[str, PriorCandidate]:
     """Find bounded, eligible material for the current references and remove duplicates."""
     if run.input.refresh:
@@ -89,7 +89,7 @@ def prior_candidates(
         track = candidate_track(item.candidate, current_ids)
         if (
             key in seen
-            or exclusions.was_shown(identity_keys(track))
+            or exclusions.blocks(identity_keys(track))
             or exclusion_reason(track, run.input, exclusions)
         ):
             continue
@@ -100,9 +100,7 @@ def prior_candidates(
     return picked
 
 
-def _candidates(
-    record: InvestigationResearch, remap: dict[str, str], intent: str
-) -> list[PriorCandidate]:
+def _candidates(record: ResearchRecord, remap: dict[str, str], intent: str) -> list[PriorCandidate]:
     options = []
     for stage in record.stages:
         for candidate in stage.output.candidates:

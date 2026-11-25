@@ -11,15 +11,15 @@ from mixhound.config import ApiSettings
 from mixhound.infrastructure.queue import AsyncioRunQueue
 from mixhound.infrastructure.storage.memory import (
     MemoryDiagnostics,
-    MemoryInvestigations,
+    MemoryResearchContexts,
     MemoryRuns,
     MemorySessions,
 )
 from mixhound.memory.context import RunHistory
 from mixhound.models.domain import DiscoveryReference, DiscoverySession, now_utc
 from mixhound.models.responses import ProvidersOut
-from mixhound.services.investigations import InvestigationService
 from mixhound.services.pages import PageInspector
+from mixhound.services.research_contexts import ResearchContextService
 from mixhound.services.run_events import RunEvents
 from mixhound.services.run_state import RESEARCH_STAGE, RunState
 from mixhound.services.runs import RunService
@@ -86,9 +86,9 @@ class Harness:
             owner=self.owner,
             follow_seconds=0.01,
         )
-        self.investigations = InvestigationService(MemoryInvestigations())
+        self.research_contexts = ResearchContextService(MemoryResearchContexts())
         self.session_service = SessionService(
-            self.sessions, self.runs, PageInspector(self.fetch), self.investigations
+            self.sessions, self.runs, PageInspector(self.fetch), self.research_contexts
         )
 
     async def session(self, *references: DiscoveryReference) -> DiscoverySession:
@@ -116,7 +116,7 @@ class Resources:
     sessions: SessionService
     runs: RunService
     providers: ProvidersOut
-    investigations: InvestigationService
+    research_contexts: ResearchContextService
 
 
 def api(harness: Harness) -> FastAPI:
@@ -125,7 +125,7 @@ def api(harness: Harness) -> FastAPI:
     @asynccontextmanager
     async def lifespan() -> AsyncIterator[Resources]:
         yield Resources(
-            harness.session_service, harness.service, harness.providers, harness.investigations
+            harness.session_service, harness.service, harness.providers, harness.research_contexts
         )
 
     return build_api(ApiSettings(), lifespan)

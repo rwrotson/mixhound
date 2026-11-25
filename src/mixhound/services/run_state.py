@@ -12,8 +12,8 @@ from mixhound.models.domain import (
     DiscoveryTrack,
     RunMetrics,
 )
-from mixhound.models.investigation_research import Exploration, InvestigationResearch, ResearchStage
 from mixhound.models.research import ResearchCandidate, ResearchOutput
+from mixhound.models.research_artifacts import Exploration, ResearchRecord, ResearchStage
 from mixhound.models.state import RunProgress
 from mixhound.services.deep_pool import DeepPool
 from mixhound.services.errors import MixhoundError
@@ -129,10 +129,10 @@ class RunState:
     trusted_urls: dict[UUID, set[str]] = field(default_factory=dict)
     # Catalog answers per result, read again by the audio match and the agents.
     recordings: dict[UUID, CatalogRecording] = field(default_factory=dict)
-    investigation_id: UUID | None = None
-    investigation_graph: GraphSnapshot | None = None
+    research_context_id: UUID | None = None
+    research_context_graph: GraphSnapshot | None = None
     observed_graph: Graph | None = None
-    prior_research: list[InvestigationResearch] = field(default_factory=list)
+    prior_research: list[ResearchRecord] = field(default_factory=list)
     exploration: Exploration = field(default_factory=Exploration)
     prior_exploration: list[Exploration] = field(default_factory=list)
     exploration_hits: dict[str, set[str]] = field(default_factory=dict)
@@ -324,7 +324,7 @@ class RunState:
     def record_stage(self, name: str, output: ResearchOutput, *, complete: bool) -> None:
         """Keep a stage result for future investigation runs."""
         observe("research.output", name=name, complete=complete, output=output)
-        if self.investigation_id is not None:
+        if self.research_context_id is not None:
             self.research_stages[name] = ResearchStage(
                 name=name, complete=complete, output=output.model_copy(deep=True)
             )

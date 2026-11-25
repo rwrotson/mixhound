@@ -11,7 +11,9 @@ from mixhound.api.health import router as health_router
 from mixhound.api.investigations import router as investigations_router
 from mixhound.api.problems import register_error_handlers
 from mixhound.api.providers import router as providers_router
+from mixhound.api.runs import discovery_router as discovery_runs_router
 from mixhound.api.runs import router as runs_router
+from mixhound.api.sessions import discovery_router as discovery_investigations_router
 from mixhound.api.sessions import router as sessions_router
 from mixhound.config import ApiSettings
 
@@ -52,6 +54,13 @@ def build_api(settings: ApiSettings, resources: Lifespan) -> FastAPI:
         )
     register_error_handlers(application)
     application.include_router(health_router)
-    for router in (sessions_router, runs_router, providers_router, investigations_router):
+    for router in (
+        sessions_router,
+        runs_router,
+        providers_router,
+        investigations_router,
+        discovery_investigations_router,
+        discovery_runs_router,
+    ):
         application.include_router(router, prefix=API_PREFIX)
     return application

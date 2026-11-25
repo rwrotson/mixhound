@@ -103,7 +103,7 @@ REFERENCE = DiscoveryReference(kind="manual", artist="Duster", title="Inside Out
         ),
         (
             DiscoverySettings(exclude_previously_proposed_artists=True),
-            Exclusions(prior_artists=frozenset({"fogh depot"})),
+            Exclusions(prior_artist_recordings={"fogh depot": []}),
             "Fogh Depot",
             "B",
             "Previously proposed artist",

@@ -73,7 +73,7 @@ class Exploration(Record):
         self.branch_yields = list(branches.values())
 
 
-class InvestigationResearch(Record):
+class ResearchRecord(Record):
     """Reusable stage evidence and the context required to interpret it."""
 
     run_id: UUID
@@ -83,7 +83,7 @@ class InvestigationResearch(Record):
     verified: set[str] = Field(default_factory=set)
     exploration: Exploration = Field(default_factory=Exploration)
 
-    def with_progress_from(self, older: InvestigationResearch) -> InvestigationResearch:
+    def with_progress_from(self, older: ResearchRecord) -> ResearchRecord:
         """Keep checkpoints that preceded this save of the same run."""
         stages = {stage.name: stage for stage in older.stages}
         for stage in self.stages:
