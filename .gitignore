@@ -226,3 +226,5 @@ __marimo__/
 requirements-audit.txt
 /data/
 /logs/
+/docs/plans/*
+!/docs/plans/.gitkeep
