@@ -35,6 +35,7 @@ class ExplorationLead:
     direction: str
     url: str | None = None
     reference: str | None = None
+    catalog_id: tuple[str, str] | None = None
 
 
 @dataclass(frozen=True)

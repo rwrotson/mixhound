@@ -16,7 +16,7 @@ from mixhound.services.evidence import candidate_key, has_sonic_evidence, resear
 from mixhound.services.evidence.covers import catalog_cover_url, needs_cover_evidence
 from mixhound.services.exclusions import Exclusions, metadata_key
 from mixhound.services.graph.browse import neighbors
-from mixhound.services.graph.expand import Expansion
+from mixhound.services.graph.expand import DeepExpansion, Expansion
 from mixhound.services.graph.feedback import apply_feedback
 from mixhound.services.graph.rank import rank
 from mixhound.services.graph.traits import aggregate_traits, page_traits
@@ -166,12 +166,15 @@ class AgenticWorkspace:
         if self.deep:
             self.catalog_profile = "deep_covers" if covers else "deep"
         self.tracklists: list[dict[str, str]] = []
+        self.reference_keys = reference_keys(state.run)
         self.expansion = Expansion(
             self.seeder.explorer,
             [*positive, *(ref for ref in references if ref.polarity == "negative")],
             state.run.input.feedback,
             self.seeder.sources,
-            profile=self.catalog_profile,
+            deep=DeepExpansion(self.catalog_profile, state.exploration, state.prior_exploration)
+            if self.deep
+            else None,
         )
         state.observed_graph = self.expansion.graph
         self._legacy: list[tuple[DiscoveryReference, list[list[CatalogLead]]]] = []
@@ -318,6 +321,7 @@ class AgenticWorkspace:
                     lead.source,
                     lead.path[-1][1],
                     lead.url,
+                    entity.version,
                 )
                 if pool.accept(ref, item):
                     lastfm += lead.source == "lastfm"
@@ -401,7 +405,7 @@ class AgenticWorkspace:
             self.state.catalog_down = self.state.catalog_down or found.catalog_down
             self.preparation.facts[reference.id] = found.facts
             old = {
-                (item.get("artist"), item.get("title"))
+                (item.get("artist"), item.get("title"), item.get("version"))
                 for item in self.preparation.pool
                 if item.get("reference_id") != str(reference.id)
             }
@@ -418,6 +422,7 @@ class AgenticWorkspace:
                         if deadline is not None
                         else asyncio.get_running_loop().time() + 20,
                         check=self.state.check,
+                        reference=self.reference_keys.get(str(reference.id)),
                     )
                 if (
                     reference.id in self.seed_ids
@@ -440,7 +445,7 @@ class AgenticWorkspace:
             leads = [
                 item
                 for item in self.preparation.pool
-                if (item.get("artist"), item.get("title")) not in old
+                if (item.get("artist"), item.get("title"), item.get("version")) not in old
             ]
             for item in leads:
                 key = item.get("graph_key")

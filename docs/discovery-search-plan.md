@@ -1,6 +1,6 @@
 # Discovery search implementation plan
 
-Stages 1–3 are implemented. Each stage is a separate implementation session and commit handoff. At each handoff, record the checks, results, and any remaining work here. Follow the repository and path-specific agent guides.
+Stages 1–4 are implemented. Each stage is a separate implementation session and commit handoff. At each handoff, record the checks, results, and any remaining work here. Follow the repository and path-specific agent guides.
 
 ## Goal and baseline
 
@@ -71,6 +71,14 @@ E-3 is closed. The Deadwax live suite finishes the first pass, waits 30 seconds 
 ## 4. Integrate the Deadwax transitions in Mixhound
 
 - Update the pinned Deadwax dependency and lockfile together. Map both transitions into Mixhound's catalog port with source provenance. Schedule `label → compilation → recording` and `recording → work → other performances` using the same budgets, investigation queue, and version-aware deduplication. Keep source failures local to a branch and exercise missing identifiers, partial replies, and supported older snapshots. Run `uv sync --locked --all-groups` and `uv run poe check`.
+
+### Stage 4 handoff (2026-11-25)
+
+- Deadwax v0.3.0 was tagged and pushed at `6c54cf5`. The tagged dependency and lockfile were updated together. Local development uses the current commit of the adjacent Deadwax checkout through `scripts/install-dev-deadwax.sh`.
+- Deep enumerates exact release editions and MusicBrainz works within the shared catalog expansion budget. It queues documented compilations and label releases credited to Various Artists. Graph edges retain the source pages, printed track credits and positions, and work performance attributes. The same recording can collect provenance from both paths while distinct versions remain separate.
+- Failed and partial catalog branches remain eligible on follow-up. Successful entries from partial replies are imported immediately. Older graph and exploration snapshots load with defaults for the new fields.
+- `uv sync --locked --all-groups` and `uv run poe check` passed in Mixhound with 866 offline tests and 95.45% branch-enabled coverage. The development install was verified against the local Deadwax `HEAD`. Deadwax release CI and package builds passed. GitHub Pages deployment failed while resolving the uploaded artifact, including after a retry and a separate run. PyPI publication was skipped by the workflow.
+- Live Mixhound evaluation remains stage 5 work.
 
 ## 5. Evaluate and decide whether to enable Deep by default
 

@@ -7,6 +7,7 @@ from mixhound.models.research import ResearchCandidate
 from mixhound.services.evidence import candidate_key
 from mixhound.services.identity import WantedRecording, recording_key
 from mixhound.services.pages import page_text_matches
+from mixhound.services.ports import CatalogSource
 from mixhound.services.reading import PageText
 
 POOL_LIMIT = 300
@@ -71,6 +72,10 @@ class DeepPool:
         if not isinstance(artist, str) or not isinstance(title, str):
             return
         ref, url, version = lead.get("reference_id"), lead.get("url"), lead.get("version")
+        sources = lead.get("sources")
+        urls = {url if isinstance(url, str) else None}
+        if isinstance(sources, tuple):
+            urls.update(source.url for source in sources if isinstance(source, CatalogSource))
         self._add(
             recording_key(artist, title, qualifier=version if isinstance(version, str) else None),
             artist,
@@ -80,8 +85,9 @@ class DeepPool:
                 Origin(
                     route,
                     (ref,) if isinstance(ref, str) else (),
-                    url if isinstance(url, str) else None,
+                    source_url,
                 )
+                for source_url in urls
             ],
         )
 

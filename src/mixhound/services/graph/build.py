@@ -18,6 +18,7 @@ RECORDING = CatalogEntityType.RECORDING
 ARTIST = CatalogEntityType.ARTIST
 RELEASE = CatalogEntityType.RELEASE
 LABEL = CatalogEntityType.LABEL
+WORK = CatalogEntityType.WORK
 SUPPORTED = frozenset({RECORDING, ARTIST, RELEASE, LABEL})
 INVERSE = {
     "parent_label": "sublabel",
@@ -41,6 +42,7 @@ NAMESPACES = {
         }
     ),
     LABEL: frozenset({"musicbrainz_label", "discogs_label", "beatport_label", "bandcamp_account"}),
+    WORK: frozenset({"musicbrainz_work"}),
 }
 GROUP_IDS = frozenset({"musicbrainz_release_group", "discogs_master"})
 SIMILAR = frozenset({"similar", "similar_artist_recording"})
@@ -53,7 +55,8 @@ def lookup_key(entity: CatalogEntity) -> str:
         return f"{entity.kind}:{ids[0].namespace}:{ids[0].value}"
     if entity.url:
         return f"{entity.kind}:url:{entity.url.rstrip('/')}"
-    return f"{entity.kind}:name:{normalize(entity.artist or '')}:{normalize(entity.name)}"
+    name = f"{entity.name} ({entity.version})" if entity.version else entity.name
+    return f"{entity.kind}:name:{normalize(entity.artist or '')}:{normalize(name)}"
 
 
 def entity_ids(entity: CatalogEntity) -> tuple[CatalogId, ...]:
@@ -173,6 +176,11 @@ def admit(
     if confirmed or node.entity == entity:
         node.entity = replace(
             entity,
+            artist=entity.artist or node.entity.artist,
+            url=entity.url or node.entity.url,
+            year=entity.year if entity.year is not None else node.entity.year,
+            country=entity.country or node.entity.country,
+            version=entity.version or node.entity.version,
             ids=tuple(
                 sorted(
                     ids | {item for item in entity.ids if item.namespace in GROUP_IDS},
@@ -338,7 +346,7 @@ def _relation_owner(
 
 def _relation(graph: Graph, root: str, entity: CatalogEntity, relation: CatalogRelation) -> None:
     target = relation.target
-    if target.kind not in SUPPORTED or not relation.sources:
+    if not relation.sources or (target.kind not in SUPPORTED and relation.kind != "performance_of"):
         return
     provenance = Evidence(
         relation.kind,
@@ -362,7 +370,8 @@ def _relation(graph: Graph, root: str, entity: CatalogEntity, relation: CatalogR
         and relation.kind not in INVERSE
     ):
         return
-    right = admit(graph, target, f"{left}|{kind}")
+    exact = kind in {"tracklist", "performance"}
+    right = admit(graph, target, f"{left}|{kind}", confirmed=exact)
     if right is None:
         return
     if relation.kind in INVERSE:
@@ -383,7 +392,7 @@ def import_facts(graph: Graph, root: str, facts: CatalogEntityFacts) -> None:
         facts.relations,
         key=lambda row: (
             row.kind in SIMILAR,
-            row.kind not in {"appears_on", "compilation", "co_played"},
+            row.kind not in {"appears_on", "compilation", "co_played", "performance_of"},
             row.kind,
             lookup_key(row.target),
         ),

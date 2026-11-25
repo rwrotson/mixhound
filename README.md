@@ -4,25 +4,17 @@ Crate-digging agent: finds recordings similar to weighted references, verifies t
 
 ## Development
 
-```bash
-uv sync --all-groups
-uv run pre-commit install
-uv run poe serve     # http://127.0.0.1:8000/docs
-uv run poe check
-```
-
-Configuration is read from `MIXHOUND_*` environment variables and `.env`; see `.env.example`.
-
-### Develop against a Deadwax checkout
-
 Use the adjacent `../deadwax` checkout or set `DEADWAX_SOURCE` to another local checkout.
 The script installs that checkout's current commit into the Mixhound environment.
 
 ```bash
 ./scripts/install-dev-deadwax.sh
-uv run --no-sync poe -e simple serve
+uv run --no-sync pre-commit install
+uv run --no-sync poe -e simple serve  # http://127.0.0.1:8000/docs
 uv run --no-sync poe -e simple check
 ```
+
+Configuration is read from `MIXHOUND_*` environment variables and `.env`; see `.env.example`.
 
 Rerun the script after committing changes in Deadwax. Use `uv run --no-sync`
 and Poe's `-e simple` so the development environment keeps that commit. Running

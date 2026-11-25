@@ -1,6 +1,6 @@
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Collection
 from contextlib import asynccontextmanager
-from functools import partial
+from dataclasses import replace
 from pathlib import Path
 from typing import Protocol
 from urllib.parse import urlsplit
@@ -11,13 +11,16 @@ from deadwax import (
     ArtistIdentity,
     ArtistQuery,
     Capability,
+    CatalogExpansion,
     Deadwax,
     DeadwaxError,
     Dossier,
+    Entity,
     EntityKind,
     EntityType,
     ErrorKind,
     IdKind,
+    InvalidQueryError,
     LabelQuery,
     LookupConfig,
     MetricKind,
@@ -27,15 +30,18 @@ from deadwax import (
     Relation,
     RelationKind,
     RelationLimit,
+    ReleaseTrack,
     Request,
     TrackQuery,
     UnresolvedQuery,
+    VersionKind,
+    WorkPerformance,
 )
 from pydantic import TypeAdapter
 
 from mixhound.config import DeadwaxSettings
 from mixhound.services.cache import CacheSpace, fingerprint, refreshing, remember, typed_codec
-from mixhound.services.identity import recording_title_and_version
+from mixhound.services.identity import normalize, recording_title_and_version
 from mixhound.services.ports import (
     CATALOG_SOURCES,
     Cache,
@@ -247,10 +253,7 @@ async def open_catalog(
             fresh=fresh,
             cache=cache if settings.cache_enabled else None,
             signature=signature,
-            deep_lookups=(
-                partial(client.lookup, include=deep_sources),
-                partial(fresh.lookup, include=deep_sources),
-            ),
+            deep_sources=deep_sources,
         )
 
 
@@ -281,14 +284,23 @@ def _entity_query(entity: CatalogEntity) -> Query | None:
             return None
 
 
-type DossierCall = Callable[[Request], Awaitable[Dossier]]
-
-
 class DossierLookup(Protocol):
     """The catalog client's lookup operation."""
 
-    async def lookup(self, request: Request) -> Dossier:
+    async def lookup(self, request: Request, *, include: Collection[str] | None = None) -> Dossier:
         """Return the requested dossier."""
+        ...
+
+    async def release_tracklist(
+        self, kind: IdKind, release_id: str, *, limit: int
+    ) -> CatalogExpansion[ReleaseTrack]:
+        """Read the tracklist of an exact edition."""
+        ...
+
+    async def work_performances(
+        self, work_id: str, *, limit: int
+    ) -> CatalogExpansion[WorkPerformance]:
+        """Read the recordings associated with an exact work."""
         ...
 
 
@@ -302,13 +314,13 @@ class DeadwaxCatalog:
         fresh: DossierLookup | None = None,
         cache: Cache | None = None,
         signature: str = "",
-        deep_lookups: tuple[DossierCall, DossierCall] | None = None,
+        deep_sources: tuple[str, ...] | None = None,
     ) -> None:
         self.client = client
         self.fresh = fresh
         self.cache = cache
         self.signature = signature
-        self.deep_lookups = deep_lookups
+        self.deep_sources = deep_sources
 
     async def reference(
         self,
@@ -371,6 +383,53 @@ class DeadwaxCatalog:
         facts = _entity_facts(result) if result is not None else None
         return facts if facts is not None and facts.entity.kind is entity.kind else None
 
+    async def enumerate_recordings(
+        self, identifier: CatalogId, *, limit: int
+    ) -> CatalogEntityFacts | None:
+        """Request one exact catalog expansion under the current refresh policy."""
+        kind = ID_KINDS.get(identifier.namespace)
+        if (
+            kind
+            not in {
+                IdKind.MUSICBRAINZ_RELEASE,
+                IdKind.DISCOGS_RELEASE,
+                IdKind.MUSICBRAINZ_WORK,
+            }
+            or not identifier.value
+        ):
+            return None
+        source = "discogs" if kind is IdKind.DISCOGS_RELEASE else "musicbrainz"
+        if self.deep_sources is not None and source not in self.deep_sources:
+            return None
+        client = self.fresh if refreshing() and self.fresh is not None else self.client
+        try:
+            result: CatalogExpansion[ReleaseTrack] | CatalogExpansion[WorkPerformance]
+            if kind is IdKind.MUSICBRAINZ_WORK:
+                result = await client.work_performances(identifier.value, limit=limit)
+            else:
+                result = await client.release_tracklist(kind, identifier.value, limit=limit)
+        except InvalidQueryError:
+            return None
+        except DeadwaxError as failure:
+            raise CatalogUnavailableError(str(failure)) from failure
+        for problem in result.errors:
+            log.debug(
+                "catalog_source_error",
+                source=problem.source,
+                kind=problem.kind,
+                reason=problem.reason,
+            )
+        entity = result.entity
+        if entity is None or entity.ids.get(kind) != identifier.value:
+            return None
+        return CatalogEntityFacts(
+            _catalog_entity(entity),
+            (CatalogSource(source, entity.url),),
+            relations=tuple(_expansion_relation(item) for item in result.items),
+            partial=bool(result.errors),
+            truncated=result.truncated,
+        )
+
     async def _recording_lookup(
         self, request: Request, *, deep: bool = False
     ) -> CatalogRecording | None:
@@ -400,23 +459,24 @@ class DeadwaxCatalog:
 
     async def _request(self, request: Request, *, deep: bool = False) -> Dossier:
         client = self.fresh if refreshing() and self.fresh is not None else self.client
-        lookup: DossierCall = client.lookup
-        if deep and self.deep_lookups is not None:
-            lookup = self.deep_lookups[int(refreshing())]
+
+        async def lookup() -> Dossier:
+            return await client.lookup(request, include=self.deep_sources if deep else None)
+
         if self.cache is None:
-            return await lookup(request)
+            return await lookup()
         private = False
         if isinstance(request.query, UnresolvedQuery):
             url = urlsplit(request.query.url)
             private = bool(url.query or url.username)
-        space = CacheSpace("deadwax-v0.2-dossier-v1", None, private=private)
+        space = CacheSpace("deadwax-v0.3-dossier-v1", None, private=private)
         key = fingerprint(
             self.signature,
             *(("deep-nts-v1",) if deep else ()),
             request.model_dump(mode="json", exclude={"facets"}),
             sorted(request.facets) if request.facets is not None else None,
         )
-        return await remember(self.cache, space, key, lambda: lookup(request), DOSSIER)
+        return await remember(self.cache, space, key, lookup, DOSSIER)
 
 
 def recording(dossier: Dossier) -> CatalogRecording | None:
@@ -473,6 +533,70 @@ def _year(date: str | None) -> int | None:
 
 def _sources(sources: list[Provenance]) -> tuple[CatalogSource, ...]:
     return tuple(CatalogSource(item.source, item.url) for item in sources)
+
+
+def _catalog_entity(entity: Entity) -> CatalogEntity:
+    return CatalogEntity(
+        CatalogEntityType(entity.type.value),
+        entity.name,
+        ids=tuple(CatalogId(kind.value, value) for kind, value in entity.ids.items()),
+        url=entity.url,
+        artist=entity.artist,
+        year=_year(entity.date),
+    )
+
+
+def _expansion_relation(item: ReleaseTrack | WorkPerformance) -> CatalogRelation:
+    target = _catalog_entity(item.recording)
+    sources = _sources(item.sources)
+    if isinstance(item, ReleaseTrack):
+        position = " / ".join(str(value) for value in (item.medium, item.position) if value)
+        credit = " — ".join(value for value in (item.artist_credit, item.title) if value)
+        artist = target.artist or item.artist_credit
+        if normalize(artist or "") in {"various", "various artists"}:
+            artist = None
+        target = replace(
+            target,
+            artist=artist,
+            ids=(*target.ids, *(CatalogId("isrc", isrc) for isrc in item.isrcs)),
+        )
+        return CatalogRelation(
+            "tracklist", target, "release", sources, f"{position} {credit}".strip()
+        )
+    if item.version.kind not in {VersionKind.ORIGINAL, VersionKind.COVER}:
+        version = item.version.detail or item.version.kind.value
+        if normalize(version) not in normalize(target.name):
+            target = replace(target, version=version)
+    return CatalogRelation(
+        "performance", target, "work", sources, ", ".join(item.attributes) or None
+    )
+
+
+def _performance_links(dossier: Dossier) -> tuple[CatalogRelation, ...]:
+    if dossier.identity.kind is not EntityKind.TRACK:
+        return ()
+    links = {}
+    for relation in dossier.relations:
+        work_id = relation.target.ids.get(IdKind.MUSICBRAINZ_WORK)
+        if relation.target.type is EntityType.WORK and work_id:
+            links[work_id] = replace(
+                _catalog_relation(relation), kind="performance_of", scope="recording"
+            )
+    for identifier in dossier.identity.external_ids:
+        if identifier.kind is IdKind.MUSICBRAINZ_WORK and identifier.value not in links:
+            work_id = identifier.value
+            links[work_id] = CatalogRelation(
+                "performance_of",
+                CatalogEntity(
+                    CatalogEntityType.WORK,
+                    f"MusicBrainz work {work_id}",
+                    ids=(CatalogId(identifier.kind.value, work_id),),
+                    url=f"https://musicbrainz.org/work/{work_id}",
+                ),
+                "recording",
+                _sources(identifier.sources),
+            )
+    return tuple(links.values())
 
 
 def _entity_facts(dossier: Dossier) -> CatalogEntityFacts | None:
@@ -532,7 +656,10 @@ def _entity_facts(dossier: Dossier) -> CatalogEntityFacts | None:
     return CatalogEntityFacts(
         entity=entity,
         sources=sources,
-        relations=tuple(_catalog_relation(relation) for relation in dossier.relations),
+        relations=(
+            *(_catalog_relation(relation) for relation in dossier.relations),
+            *_performance_links(dossier),
+        ),
         credits=tuple(
             CatalogCredit(c.name, c.role, c.scope.value, _sources(c.sources), c.detail)
             for c in dossier.credits
@@ -558,14 +685,7 @@ def _catalog_relation(relation: Relation) -> CatalogRelation:
     target = relation.target
     return CatalogRelation(
         kind=relation.kind.value,
-        target=CatalogEntity(
-            CatalogEntityType(target.type.value),
-            target.name,
-            ids=tuple(CatalogId(kind.value, value) for kind, value in target.ids.items()),
-            url=target.url,
-            artist=target.artist,
-            year=_year(target.date),
-        ),
+        target=_catalog_entity(target),
         scope=relation.scope.value,
         sources=_sources(relation.sources),
         note=relation.note,

@@ -5,12 +5,22 @@ import pytest
 from tests.support.agentic import LOW, workspace
 
 from mixhound.models.domain import DiscoveryReference
+from mixhound.models.investigation_research import Exploration
 from mixhound.services.graph import build
 from mixhound.services.graph.browse import MAX_GRAPH_TEXT, neighbors
-from mixhound.services.graph.build import ARTIST, LABEL, RECORDING, RELEASE, admit, import_facts
-from mixhound.services.graph.expand import Expansion
+from mixhound.services.graph.build import (
+    ARTIST,
+    LABEL,
+    RECORDING,
+    RELEASE,
+    WORK,
+    admit,
+    import_facts,
+)
+from mixhound.services.graph.expand import DeepExpansion, Expansion
 from mixhound.services.graph.model import Evidence, Graph, Seed
 from mixhound.services.graph.rank import _transitions, rank
+from mixhound.services.graph.snapshot import GraphSnapshot
 from mixhound.services.graph.traits import aggregate_traits, catalog_traits, page_traits
 from mixhound.services.ports import (
     CatalogAttribute,
@@ -232,9 +242,15 @@ def test_text_traits_are_sourced_and_aggregate_from_multiple_recordings() -> Non
 
 
 class Explorer:
-    def __init__(self, answers: dict[str, CatalogEntityFacts | None]) -> None:
+    def __init__(
+        self,
+        answers: dict[str, CatalogEntityFacts | None],
+        expansions: dict[CatalogId, CatalogEntityFacts | Exception] | None = None,
+    ) -> None:
         self.answers = answers
+        self.expansions = expansions or {}
         self.calls: list[str] = []
+        self.transitions: list[tuple[CatalogId, int]] = []
 
     async def explore(
         self, entity: CatalogEntity, *, profile: CatalogProfile = "standard"
@@ -245,6 +261,137 @@ class Explorer:
         if entity.name == "hang":
             await asyncio.Future()
         return self.answers.get(entity.name)
+
+    async def enumerate_recordings(
+        self, identifier: CatalogId, *, limit: int
+    ) -> CatalogEntityFacts | None:
+        self.transitions.append((identifier, limit))
+        answer = self.expansions.get(identifier)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+
+@pytest.mark.parametrize("work_error", [False, True])
+async def test_deep_transitions_retry_incomplete_branches_on_followup(work_error: bool) -> None:
+    reference = DiscoveryReference(kind="manual", artist="Origin", title="Ref")
+    work_id = CatalogId("musicbrainz_work", "work")
+    release_id = CatalogId("discogs_release", "20")
+    work = CatalogEntity(WORK, "Composition", (work_id,))
+    compilation = CatalogEntity(RELEASE, "Scene Tape", (release_id,), artist="Various")
+    missing = CatalogEntity(RELEASE, "Other Tape", artist="Various Artists")
+    label = CatalogEntity(LABEL, "Imprint", (CatalogId("discogs_label", "5"),))
+    recording = CatalogEntity(RECORDING, "Ref", artist="Origin")
+    first = CatalogEntity(
+        RECORDING, "Same Song", (CatalogId("musicbrainz_recording", "studio"),), artist="Echo"
+    )
+    second = replace(first, ids=(CatalogId("musicbrainz_recording", "live"),), version="Live")
+    work_facts = CatalogEntityFacts(
+        work,
+        (DISCOGS,),
+        relations=(
+            _relation("performance", first, "work"),
+            _relation("performance", second, "work"),
+        ),
+        partial=True,
+    )
+    release_facts = CatalogEntityFacts(
+        compilation,
+        (DISCOGS,),
+        relations=(
+            _relation("tracklist", first if work_error else replace(first, artist=None), "release"),
+        ),
+    )
+    ordinary = CatalogRecording(
+        "Origin",
+        "Ref",
+        confirmed_by=("discogs",),
+        entity_facts=CatalogEntityFacts(
+            recording,
+            (DISCOGS,),
+            relations=(
+                _relation("performance_of", work, "recording"),
+                _relation("label", label, "recording"),
+            ),
+        ),
+    )
+    explorer = Explorer(
+        {
+            "Imprint": CatalogEntityFacts(
+                label,
+                (DISCOGS,),
+                relations=(
+                    _relation("label_release", compilation, "label"),
+                    _relation("label_release", missing, "label"),
+                ),
+            )
+        },
+        {
+            work_id: CatalogUnavailableError("MusicBrainz unavailable")
+            if work_error
+            else work_facts,
+            release_id: release_facts,
+        },
+    )
+    progress = Exploration()
+    expansion = Expansion(explorer, [reference], [], (), deep=DeepExpansion("deep", progress))
+    root = expansion.seed(reference, ordinary)
+    assert root
+    deadline = asyncio.get_running_loop().time() + 1
+    await expansion.expand(
+        root, negative=False, deadline=deadline, check=lambda: None, reference="stable-ref"
+    )
+    assert explorer.transitions == [(work_id, build.FAN_OUT), (release_id, build.FAN_OUT)]
+    assert expansion.positive == len(explorer.calls) + len(explorer.transitions)
+    assert {lead.catalog_id for lead in progress.expanded} == {("discogs_release", "20")}
+    expected: set[tuple[str, str | None]] = {("Same Song", None)}
+    if not work_error:
+        expected.add(("Same Song", "Live"))
+    echo_nodes = [
+        (node.entity.name, node.entity.version)
+        for node in expansion.graph.nodes.values()
+        if node.entity.artist == "Echo"
+    ]
+    assert set(echo_nodes) == expected
+    assert len(echo_nodes) == len(expected)
+    kinds = {kind for _, kind, _ in expansion.graph.edges}
+    assert {"label_release", "tracklist", "performance_of"} <= kinds
+    found = [
+        lead
+        for lead in rank(expansion.graph)
+        if expansion.graph.nodes[lead.key].entity.kind is RECORDING
+    ]
+    assert len(found) == len(expected)
+    assert all(DISCOGS in lead.sources for lead in found)
+
+    snapshot = GraphSnapshot()
+    snapshot.merge(expansion.graph)
+    saved = Exploration.model_validate_json(progress.model_dump_json())
+    next_run = Exploration()
+    explorer.expansions[work_id] = replace(work_facts, partial=False)
+    followup = Expansion(
+        explorer, [reference], [], (), deep=DeepExpansion("deep", next_run, [saved])
+    )
+    GraphSnapshot.model_validate_json(snapshot.model_dump_json()).restore(
+        followup.graph, followup.pending
+    )
+    followup_root = followup.seed(reference, ordinary)
+    assert followup_root
+    await followup.expand(
+        followup_root, negative=False, deadline=deadline, check=lambda: None, reference="stable-ref"
+    )
+    assert explorer.transitions[2:] == [(work_id, build.FAN_OUT)]
+    assert {lead.catalog_id for lead in next_run.expanded} == {("musicbrainz_work", "work")}
+    assert any(edge[1] == "performance" for edge in followup.graph.edges)
+
+
+def test_legacy_snapshots_load_without_catalog_branches_or_recording_versions() -> None:
+    graph = GraphSnapshot.model_validate(
+        {"nodes": {"r": {"entity": {"kind": "recording", "name": "Song", "artist": "Echo"}}}}
+    )
+    saved = Exploration.model_validate({"leads": [{"route": "tracklists", "direction": "Tape"}]})
+    assert graph.nodes["r"].entity.version is None
+    assert saved.leads[0].catalog_id is None
 
 
 @pytest.mark.parametrize("name", ["missing", "error", "hang"])

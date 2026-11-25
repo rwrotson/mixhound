@@ -1,3 +1,4 @@
+from collections.abc import Collection
 from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
@@ -10,6 +11,7 @@ from deadwax import (
     ArtistIdentity,
     ArtistQuery,
     Capability,
+    CatalogExpansion,
     Credit,
     Deadwax,
     DeadwaxError,
@@ -29,6 +31,7 @@ from deadwax import (
     RecordIdentity,
     Relation,
     RelationKind,
+    ReleaseTrack,
     Request,
     Scope,
     SimilarityObservation,
@@ -39,6 +42,9 @@ from deadwax import (
     TextKind,
     TrackQuery,
     UnresolvedQuery,
+    VersionInfo,
+    VersionKind,
+    WorkPerformance,
 )
 from pydantic import SecretStr
 
@@ -113,17 +119,147 @@ class FakeClient:
     def __init__(self, result: Dossier | Exception) -> None:
         self.result = result
         self.requests: list[Request] = []
+        self.releases = CatalogExpansion[ReleaseTrack]()
+        self.works = CatalogExpansion[WorkPerformance]()
+        self.expansions: list[tuple[IdKind, str, int]] = []
 
-    async def lookup(self, request: Request) -> Dossier:
+    async def lookup(self, request: Request, *, include: Collection[str] | None = None) -> Dossier:
         self.requests.append(request)
         if isinstance(self.result, Exception):
             raise self.result
         return self.result
 
+    async def release_tracklist(
+        self, kind: IdKind, release_id: str, *, limit: int
+    ) -> CatalogExpansion[ReleaseTrack]:
+        self.expansions.append((kind, release_id, limit))
+        if isinstance(self.result, Exception):
+            raise self.result
+        return self.releases
+
+    async def work_performances(
+        self, work_id: str, *, limit: int
+    ) -> CatalogExpansion[WorkPerformance]:
+        self.expansions.append((IdKind.MUSICBRAINZ_WORK, work_id, limit))
+        return self.works
+
 
 def catalog(result: Dossier | Exception) -> tuple[DeadwaxCatalog, FakeClient]:
     client = FakeClient(result)
     return DeadwaxCatalog(client), client
+
+
+async def test_catalog_enumeration_keeps_partial_tracklist_and_work_provenance() -> None:
+    client = FakeClient(dossier())
+    fresh = FakeClient(dossier())
+    adapter = DeadwaxCatalog(client, fresh=fresh)
+    release_page = "https://www.discogs.com/release/10"
+    work_page = f"{MB}/work/work"
+    recording = Entity(
+        type=EntityType.RECORDING,
+        name="Song",
+        ids={IdKind.MUSICBRAINZ_RECORDING: "recording"},
+    )
+    client.releases = CatalogExpansion[ReleaseTrack](
+        entity=Entity(
+            type=EntityType.RELEASE,
+            name="Tape",
+            ids={IdKind.DISCOGS_RELEASE: "10"},
+            url=release_page,
+        ),
+        items=[
+            ReleaseTrack(
+                title="Printed Song",
+                artist_credit="Exact Credit",
+                position="A1",
+                recording=recording,
+                isrcs=["USXXX2300001"],
+                sources=[Provenance(source="discogs", url=release_page)],
+            )
+        ],
+        truncated=True,
+        errors=[AdapterError(source="discogs", kind=ErrorKind.FAILED, reason="incomplete")],
+    )
+    fresh.works = CatalogExpansion[WorkPerformance](
+        entity=Entity(
+            type=EntityType.WORK, name="Work", ids={IdKind.MUSICBRAINZ_WORK: "work"}, url=work_page
+        ),
+        items=[
+            WorkPerformance(
+                recording=recording,
+                version=VersionInfo(kind=VersionKind.LIVE, detail="live"),
+                attributes=["live", "cover"],
+                sources=[Provenance(source="musicbrainz", url=work_page)],
+            )
+        ],
+    )
+    tracklist = await adapter.enumerate_recordings(CatalogId("discogs_release", "10"), limit=3)
+    with run_reuse(None, refresh=True, hit=lambda _: None):
+        performances = await adapter.enumerate_recordings(
+            CatalogId("musicbrainz_work", "work"), limit=4
+        )
+    assert tracklist
+    assert tracklist.partial
+    assert tracklist.truncated
+    assert performances
+    assert not performances.partial
+    (track,) = tracklist.relations
+    (performance,) = performances.relations
+    assert (track.scope, track.note, track.target.artist) == (
+        "release",
+        "A1 Exact Credit — Printed Song",
+        "Exact Credit",
+    )
+    assert track.target.ids == (
+        CatalogId("musicbrainz_recording", "recording"),
+        CatalogId("isrc", "USXXX2300001"),
+    )
+    assert track.sources == (CatalogSource("discogs", release_page),)
+    assert performances.entity.ids == (CatalogId("musicbrainz_work", "work"),)
+    assert (performance.scope, performance.note, performance.target.version) == (
+        "work",
+        "live, cover",
+        "live",
+    )
+    assert performance.sources == (CatalogSource("musicbrainz", work_page),)
+    assert client.expansions == [(IdKind.DISCOGS_RELEASE, "10", 3)]
+    assert fresh.expansions == [(IdKind.MUSICBRAINZ_WORK, "work", 4)]
+
+
+async def test_enumeration_skips_group_ids_and_keeps_missing_sources_local() -> None:
+    adapter, client = catalog(dossier())
+    assert await adapter.enumerate_recordings(CatalogId("discogs_master", "10"), limit=3) is None
+    assert await adapter.enumerate_recordings(CatalogId("discogs_release", ""), limit=3) is None
+    assert not client.expansions
+    assert await adapter.enumerate_recordings(CatalogId("discogs_release", "10"), limit=3) is None
+    failing, _ = catalog(DeadwaxError("offline"))
+    with pytest.raises(CatalogUnavailableError, match="offline"):
+        await failing.enumerate_recordings(CatalogId("discogs_release", "10"), limit=3)
+
+
+async def test_recording_work_id_retains_source_when_work_relations_are_absent() -> None:
+    adapter, _ = catalog(
+        dossier(
+            identity=RecordIdentity(
+                kind=EntityKind.TRACK,
+                artist=Sourced(value="Radiohead", sources=by("musicbrainz")),
+                title=Sourced(value="Reckoner", sources=by("musicbrainz")),
+                external_ids=[
+                    ExternalId(
+                        kind=IdKind.MUSICBRAINZ_WORK, value="work", sources=by("musicbrainz")
+                    )
+                ],
+            )
+        )
+    )
+    found = await adapter.reference("Radiohead", "Reckoner", profile="deep")
+    assert found
+    assert found.entity_facts
+    (relation,) = found.entity_facts.relations
+    assert relation.kind == "performance_of"
+    assert relation.target.kind is CatalogEntityType.WORK
+    assert relation.target.ids == (CatalogId("musicbrainz_work", "work"),)
+    assert relation.sources == (CatalogSource("musicbrainz", "https://musicbrainz.example/track"),)
 
 
 async def test_public_catalog_results_cross_investigations_and_refresh_uses_fresh_client() -> None:

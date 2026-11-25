@@ -162,7 +162,8 @@ class LeadPool:
             normalize(canonical_name(item.artist)) for item in run_input.references
         }
         self.reference_keys = {
-            recording_key(item.artist, item.title) for item in run_input.references
+            recording_key(item.artist, item.title, qualifier=item.version_qualifier)
+            for item in run_input.references
         }
         self.excluded = {normalize(value) for value in settings.excluded_artists}
         if settings.exclude_reference_artists:
@@ -197,7 +198,11 @@ class LeadPool:
     def accept(self, reference: DiscoveryReference, item: CatalogLead) -> bool:
         """Add a lead unless it is excluded, repeated or over its artist's share."""
         artist = normalize(canonical_name(item.artist))
-        key = recording_key(item.artist, item.title) if item.title else f"artist:{artist}"
+        key = (
+            recording_key(item.artist, item.title, qualifier=item.version)
+            if item.title
+            else f"artist:{artist}"
+        )
         if (
             not artist
             or artist in self.excluded
@@ -205,7 +210,7 @@ class LeadPool:
             or key in self.reference_keys
             or (
                 item.title is not None
-                and self.exclusions.was_shown({history_key(item.artist, item.title)})
+                and self.exclusions.was_shown({history_key(item.artist, item.title, item.version)})
             )
             or self.per_artist.get(artist, 0) >= MAX_SIMILAR_PER_ARTIST
             or (item.title is None and artist in self.reference_artists)
@@ -222,4 +227,6 @@ class LeadPool:
                 "url": item.url,
             },
         )
+        if item.version:
+            self.leads[-1]["version"] = item.version
         return True

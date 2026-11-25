@@ -58,6 +58,7 @@ class CatalogLead:
     source: str
     relation: str
     url: str | None = None
+    version: str | None = None
 
 
 @dataclass(frozen=True)
@@ -104,6 +105,7 @@ class CatalogEntity:
     artist: str | None = None
     country: str | None = None
     year: int | None = None
+    version: str | None = None
 
 
 @dataclass(frozen=True)
@@ -197,6 +199,8 @@ class CatalogEntityFacts:
     listeners: tuple[CatalogListeners, ...] = ()
     texts: tuple[CatalogText, ...] = ()
     attributes: tuple[CatalogAttribute, ...] = ()
+    partial: bool = False
+    truncated: bool = False
 
 
 @dataclass(frozen=True)
@@ -266,6 +270,12 @@ class CatalogExplorer(Protocol):
         self, entity: CatalogEntity, *, profile: CatalogProfile = "standard"
     ) -> CatalogEntityFacts | None:
         """Return evidence for one entity, without recursively following its relations."""
+        ...
+
+    async def enumerate_recordings(
+        self, identifier: CatalogId, *, limit: int
+    ) -> CatalogEntityFacts | None:
+        """Return sourced recordings from an exact release or work."""
         ...
 
 

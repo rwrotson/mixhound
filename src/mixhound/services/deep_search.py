@@ -148,7 +148,7 @@ class DeepSearch:
         for lead in self.workspace.preparation.pool:
             path = lead.get("path", ())
             curated = isinstance(path, tuple) and any(
-                kind in {"co_played", "compilation"} for _, kind, _ in path
+                kind in {"co_played", "compilation", "tracklist"} for _, kind, _ in path
             )
             route = (
                 "tracklists"
@@ -159,6 +159,8 @@ class DeepSearch:
             identity = " — ".join(
                 str(lead[field]) for field in ("artist", "title") if lead.get(field)
             )
+            if version := lead.get("version"):
+                identity = f"{identity} [{version}]"
             via = lead.get("via")
             direction = f"{identity} ({via})" if via else identity
             raw_url = lead.get("url")
@@ -198,6 +200,7 @@ class DeepSearch:
                 lead
                 for lead in directions
                 if lead.route in {route, "free_web"}
+                and lead.catalog_id is None
                 and lead not in expanded
                 and normalize(lead.direction) not in queries
             ),

@@ -208,7 +208,9 @@ class GraphSnapshot(Record):
 
 def recording_identity(entity: CatalogEntity) -> str:
     """Compare complete recording names, including any version in the title."""
-    return lookup_key(CatalogEntity(RECORDING, entity.name, artist=entity.artist))
+    return lookup_key(
+        CatalogEntity(RECORDING, entity.name, artist=entity.artist, version=entity.version)
+    )
 
 
 def _edge_order(edge: StoredEdge, key: str) -> tuple[bool, bool, bool, tuple[str, str, str]]:
