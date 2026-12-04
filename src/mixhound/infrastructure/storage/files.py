@@ -19,6 +19,7 @@ from mixhound.models.domain import (
     DiscoverySettings,
     Investigation,
     ResearchContext,
+    now_utc,
 )
 from mixhound.models.research_artifacts import ResearchRecord
 from mixhound.services.errors import ConflictError
@@ -259,6 +260,23 @@ class FileSessions:
                 self.store.write(self.store.root / "index.json", index.model_dump_json(indent=2))
 
         await self.store.run(save)
+
+    async def update(
+        self, session_id: UUID, change: Callable[[Investigation], None]
+    ) -> Investigation | None:
+        """Read, change and write the session under one transaction."""
+        path = self._path(session_id)
+
+        def update() -> Investigation | None:
+            session = self.store.read(path, Investigation)
+            if session is None:
+                return None
+            change(session)
+            session.updated_at = now_utc()
+            self.store.write(path, session.model_dump_json(indent=2, by_alias=True))
+            return session
+
+        return await self.store.run(update)
 
 
 class FileRuns:

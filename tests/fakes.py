@@ -5,11 +5,7 @@ from uuid import UUID
 
 from pydantic import BaseModel
 
-from mixhound.models.domain import (
-    DiscoveryRun,
-    DiscoverySession,
-    DiscoverySettings,
-)
+from mixhound.models.domain import DiscoveryRun
 from mixhound.models.research import CoverQuoteVerdicts, LinkSearchOutput, ResearchOutput
 from mixhound.services.agentic import AgenticWorkspace
 from mixhound.services.ports import (
@@ -25,27 +21,6 @@ from mixhound.services.ports import (
 )
 from mixhound.services.research import AgentCall
 from mixhound.services.run_state import LlmUsage, RunState
-
-
-class FakeSessions:
-    def __init__(self, *sessions: DiscoverySession) -> None:
-        self.sessions = {session.id: session for session in sessions}
-        self.settings = DiscoverySettings()
-
-    async def default_settings(self) -> DiscoverySettings:
-        return self.settings
-
-    async def save_default_settings(self, settings: DiscoverySettings) -> None:
-        self.settings = settings
-
-    async def list(self) -> list[DiscoverySession]:
-        return list(self.sessions.values())
-
-    async def get(self, session_id: UUID) -> DiscoverySession | None:
-        return self.sessions.get(session_id)
-
-    async def save(self, session: DiscoverySession) -> None:
-        self.sessions[session.id] = session
 
 
 class FakeRuns:

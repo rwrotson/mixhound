@@ -1,10 +1,12 @@
 import asyncio
 from collections.abc import Callable
+from pathlib import Path
 from uuid import UUID, uuid4
 
 import pytest
 
 from mixhound.infrastructure.queue import AsyncioRunQueue, QueueRejectedError
+from mixhound.infrastructure.storage.files import FileSessions, FileStore
 from mixhound.infrastructure.storage.memory import MemoryRuns
 from mixhound.memory.context import RunHistory
 from mixhound.models.domain import (
@@ -14,6 +16,7 @@ from mixhound.models.domain import (
     DiscoverySettings,
     DiscoveryTrack,
     FeedbackEvent,
+    Investigation,
     RepeatScope,
 )
 from mixhound.models.state import RunProgress, RunStatusEvent
@@ -103,6 +106,45 @@ async def test_run_is_queued_executed_and_stored() -> None:
         "lost": 0,
     }
     assert run.id not in harness.service.traces
+
+
+async def test_run_attachment_preserves_a_concurrent_rename(tmp_path: Path) -> None:
+    saving = asyncio.Event()
+    renamed = asyncio.Event()
+
+    class PausedRuns(MemoryRuns):
+        async def save(self, run: DiscoveryRun) -> None:
+            if run.status == "queued":
+                saving.set()
+                await renamed.wait()
+            await super().save(run)
+
+    harness = Harness(runs=PausedRuns())
+    sessions = FileSessions(FileStore(tmp_path))
+    harness.service.sessions = sessions
+    harness.service.research_contexts = harness.research_contexts
+    harness.session_service.sessions = FileSessions(FileStore(tmp_path))
+    session = Investigation(name="Legacy")
+    await sessions.save(session)
+
+    async def rename() -> Investigation:
+        await saving.wait()
+        try:
+            return await harness.session_service.rename(session.id, "Renamed during submission")
+        finally:
+            renamed.set()
+
+    run, renamed_session = await asyncio.gather(
+        harness.service.create(session.id, "More", [positive()], DiscoverySettings()), rename()
+    )
+    await harness.idle()
+
+    current = await sessions.get(session.id)
+    assert current is not None
+    assert current.name == renamed_session.name == "Renamed during submission"
+    assert current.run_ids == [run.id]
+    assert current.research_context_id == session.id
+    assert current.updated_at > renamed_session.updated_at
 
 
 async def test_refinement_snapshots_feedback_and_drops_neutral_references() -> None:

@@ -22,6 +22,7 @@ from mixhound.models.domain import (
     DiscoveryRun,
     DiscoveryRunInput,
     DiscoverySettings,
+    Investigation,
     SonicProfile,
     now_utc,
 )
@@ -38,7 +39,7 @@ from mixhound.services.research_reuse import reference_keys, research_intent
 from mixhound.services.run_events import RunEvents
 from mixhound.services.run_state import RunState
 from mixhound.services.run_trace import RunTrace, observe, trace_scope
-from mixhound.services.sessions import require_run, require_session
+from mixhound.services.sessions import require_run, require_session, update_session
 
 log = logging.getLogger(__name__)
 
@@ -158,21 +159,28 @@ class RunService:
                     refresh=refresh,
                 ),
             )
+
             # The job waits for this lock, so it starts only after the run is stored.
             position = await self.queue.submit(run.id, lambda: self._execute(run.id))
             try:
                 if self.research_contexts is not None:
                     await self.research_contexts.attach(session)
                 await self.runs.save(run)
-                session.run_ids.append(run.id)
-                session.updated_at = now_utc()
-                await self.sessions.save(session)
+                await self._attach_run(session, run.id)
             except BaseException:
                 await self.queue.cancel(run.id)
                 raise
             self._queue_trace(run, position)
             self.events.emit(run, position)
             return run
+
+    async def _attach_run(self, session: Investigation, run_id: UUID) -> None:
+        def attach(latest: Investigation) -> None:
+            latest.run_ids.append(run_id)
+            if latest.research_context_id is None:
+                latest.research_context_id = session.research_context_id
+
+        await update_session(self.sessions, session.id, attach)
 
     def _queue_trace(self, run: DiscoveryRun, position: int) -> None:
         if self.trace_factory is not None:

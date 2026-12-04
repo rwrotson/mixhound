@@ -91,6 +91,36 @@ async def test_sessions_keep_order_settings_and_updates(
     assert (await repository.default_settings()).depth == "deep"
 
 
+@pytest.mark.parametrize("factory", SESSIONS, ids=["memory", "files"])
+async def test_session_update_commits_only_on_success(
+    factory: Factory[SessionRepository], tmp_path: Path
+) -> None:
+    repository = factory(tmp_path)
+    session = DiscoverySession.model_validate({"name": "Original", "investigation_id": uuid4()})
+
+    def rename(current: DiscoverySession) -> None:
+        current.name = "Renamed"
+
+    def fail(current: DiscoverySession) -> None:
+        current.name = "Invalid"
+        raise ValueError("invalid change")
+
+    assert await repository.update(session.id, rename) is None
+    await repository.save(session)
+    with pytest.raises(ValueError, match="invalid change"):
+        await repository.update(session.id, fail)
+    assert await repository.get(session.id) == session
+
+    updated = await repository.update(session.id, rename)
+    assert updated is not None
+    assert updated.name == "Renamed"
+    assert updated.updated_at > session.updated_at
+    assert updated.research_context_id == session.research_context_id
+    updated.name = "Local change"
+    [stored] = await repository.list()
+    assert stored.name == "Renamed"
+
+
 @pytest.mark.parametrize("factory", RUNS, ids=["memory", "files"])
 async def test_runs_keep_their_input_and_list_unfinished_ones(
     factory: Factory[RunRepository], tmp_path: Path

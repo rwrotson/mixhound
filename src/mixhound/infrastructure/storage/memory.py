@@ -2,7 +2,13 @@ from collections.abc import Callable
 from uuid import UUID
 
 from mixhound.infrastructure.storage.records import ACTIVE_STATUSES, check_run_update
-from mixhound.models.domain import DiscoveryRun, DiscoverySettings, Investigation, ResearchContext
+from mixhound.models.domain import (
+    DiscoveryRun,
+    DiscoverySettings,
+    Investigation,
+    ResearchContext,
+    now_utc,
+)
 from mixhound.models.research_artifacts import ResearchRecord
 from mixhound.services.graph.snapshot import GraphSnapshot
 
@@ -101,6 +107,19 @@ class MemorySessions:
     async def save(self, session: Investigation) -> None:
         """Create or replace a session."""
         self.sessions[session.id] = session.model_copy(deep=True)
+
+    async def update(
+        self, session_id: UUID, change: Callable[[Investigation], None]
+    ) -> Investigation | None:
+        """Apply a synchronous change to a detached copy and commit it without yielding."""
+        stored = self.sessions.get(session_id)
+        if stored is None:
+            return None
+        session = stored.model_copy(deep=True)
+        change(session)
+        session.updated_at = now_utc()
+        self.sessions[session_id] = session.model_copy(deep=True)
+        return session
 
 
 class MemoryRuns:

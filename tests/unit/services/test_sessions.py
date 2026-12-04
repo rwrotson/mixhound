@@ -1,13 +1,18 @@
-from uuid import uuid4
+import asyncio
+from collections.abc import Callable
+from pathlib import Path
+from uuid import UUID, uuid4
 
 import pytest
 
+from mixhound.infrastructure.storage.files import FileSessions, FileStore
 from mixhound.models.domain import (
     DiscoveryReference,
     DiscoveryRun,
     DiscoveryRunInput,
     DiscoverySettings,
     DiscoveryTrack,
+    Investigation,
 )
 from mixhound.services.pages import PageRecording
 from mixhound.services.sessions import (
@@ -149,6 +154,49 @@ async def test_feedback_is_recorded_on_results_and_leads() -> None:
     assert skipped.skipped
     stored = await sessions.get(session.id)
     assert [event.track_id for event in stored.feedback_events] == [result.id, lead.id]
+
+
+async def test_concurrent_feedback_keeps_both_events(tmp_path: Path) -> None:
+    ready = asyncio.Barrier(2)
+
+    class ConcurrentSessions(FileSessions):
+        async def get(self, session_id: UUID) -> Investigation | None:
+            session = await super().get(session_id)
+            await ready.wait()
+            return session
+
+        async def update(
+            self, session_id: UUID, change: Callable[[Investigation], None]
+        ) -> Investigation | None:
+            await ready.wait()
+            return await super().update(session_id, change)
+
+    harness = Harness()
+    sessions = FileSessions(FileStore(tmp_path))
+    harness.session_service.sessions = ConcurrentSessions(FileStore(tmp_path))
+    track = DiscoveryTrack(artist="A", title="B")
+    session = Investigation(name="Feedback")
+    run = DiscoveryRun(
+        session_id=session.id, input=DiscoveryRunInput(), status="completed", results=[track]
+    )
+    session.run_ids.append(run.id)
+    await harness.runs.save(run)
+    await sessions.save(session)
+
+    await asyncio.gather(
+        harness.session_service.record_feedback(
+            run.id, track.id, {"action": "mark", "polarity": "positive", "weight": 4}
+        ),
+        harness.session_service.record_feedback(
+            run.id, track.id, {"action": "comment", "text": "Keep the drums"}
+        ),
+    )
+
+    current = await sessions.get(session.id)
+    assert current is not None
+    assert sorted(event.action for event in current.feedback_events) == ["comment", "mark"]
+    feedback = current.feedback_for(track.id)
+    assert (feedback.polarity, feedback.weight, feedback.text) == ("positive", 4, "Keep the drums")
 
 
 @pytest.mark.parametrize(

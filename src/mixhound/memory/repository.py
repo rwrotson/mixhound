@@ -69,6 +69,12 @@ class SessionRepository(Protocol):
         """Create or replace a session."""
         ...
 
+    async def update(
+        self, session_id: UUID, change: Callable[[Investigation], None]
+    ) -> Investigation | None:
+        """Apply a change and timestamp atomically, or return None for a missing session."""
+        ...
+
 
 class RunRepository(Protocol):
     """Stores runs; a run's input never changes after creation."""

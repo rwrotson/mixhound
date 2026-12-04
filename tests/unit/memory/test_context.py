@@ -1,5 +1,6 @@
 from uuid import uuid4
 
+from mixhound.infrastructure.storage.memory import MemorySessions
 from mixhound.memory.context import feedback_snapshot, run_history
 from mixhound.models.domain import (
     DiscoveryRun,
@@ -8,7 +9,7 @@ from mixhound.models.domain import (
     DiscoveryTrack,
     FeedbackEvent,
 )
-from tests.fakes import FakeRuns, FakeSessions
+from tests.fakes import FakeRuns
 
 
 async def test_history_holds_every_other_run_and_its_tracks() -> None:
@@ -19,8 +20,10 @@ async def test_history_holds_every_other_run_and_its_tracks() -> None:
     )
     current = DiscoveryRun(session_id=session.id, input=DiscoveryRunInput())
     session.run_ids = [earlier.id, uuid4(), current.id]
+    sessions = MemorySessions()
+    await sessions.save(session)
 
-    history = await run_history(FakeSessions(session), FakeRuns(earlier, current), current)
+    history = await run_history(sessions, FakeRuns(earlier, current), current)
 
     assert history.runs == [earlier]
     assert history.tracks == [result, lead]
