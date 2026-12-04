@@ -53,8 +53,8 @@ memory (`tracing.enable()`); nothing is exported. Without spans, these evaluator
 
 ## Investigations and blind review
 
-`covers` uses the prompt and nine weighted references from the discovery run cited in stage 5
-of the [search plan](../docs/discovery-search-plan.md). Its target is 16 verified recordings.
+The [`covers` case](datasets/discovery.yaml#L247) defines the prompt and nine weighted
+references. Its target is 16 verified recordings.
 
 Run the same investigation with the server's history, graph and research repositories in an
 isolated output directory. This runner sets 30 minutes and $2 per run and uses the models
@@ -68,11 +68,16 @@ uv run --no-sync python -m evals.investigation --dataset evals/datasets/discover
   --case covers --env-file .env --out data/stage5/runs/integrated/covers
 ```
 
-For historical runs, copy `investigation.py` into `evals/` in each archived Mixhound tree.
+Historical comparisons require private local inputs such as archived Mixhound trees and any
+saved runs you want to reuse. To regenerate historical runs, copy `investigation.py` into
+`evals/` in each archived Mixhound tree.
 Sync each environment with `uv sync --locked --group evals`, run its Python from that tree,
 and pass the same dataset and environment file by absolute path. Give each variant and case
 a separate output directory. Record both source SHAs and any treatment applied to the tree.
-The local driver and stage 5 results are under `data/stage5/`.
+
+The example commands use the Git-ignored `data/stage5/` directory. They generate run
+artifacts under `runs/` and write `pool.json` and `scores.json`. Create `grades.json` during
+the blind review and pass it as input to scoring.
 
 Export a pooled review file before reading the results by variant. It merges recording identities
 within each case and omits variant, rank, publication status, model scores and discovery paths.
