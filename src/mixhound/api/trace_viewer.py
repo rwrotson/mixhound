@@ -7,10 +7,11 @@ from typing import Annotated
 from urllib.parse import urlencode
 from uuid import UUID
 
-from fastapi import Depends, FastAPI, HTTPException, Query
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 
+from mixhound.api.health import live
 from mixhound.infrastructure.storage.trace_reader import TraceReader, archive_error
 
 
@@ -130,12 +131,13 @@ def build_trace_viewer(reader: TraceReader, password: str) -> FastAPI:
         ):
             raise HTTPException(401, headers={"WWW-Authenticate": "Basic"})
 
-    app = FastAPI(
-        docs_url=None, redoc_url=None, openapi_url=None, dependencies=[Depends(authenticate)]
-    )
-    app.add_api_route("/runs", _open_run, methods=["GET"], response_class=RedirectResponse)
+    app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+    app.add_api_route("/live", live, methods=["GET"])
 
-    @app.get("/", response_class=HTMLResponse)
+    archive = APIRouter(dependencies=[Depends(authenticate)])
+    archive.add_api_route("/runs", _open_run, methods=["GET"], response_class=RedirectResponse)
+
+    @archive.get("/", response_class=HTMLResponse)
     def index(q: Annotated[str, Query(max_length=256)] = "") -> HTMLResponse:
         try:
             runs = reader.runs()
@@ -143,7 +145,7 @@ def build_trace_viewer(reader: TraceReader, password: str) -> FastAPI:
             raise HTTPException(503, archive_error(error)) from error
         return _index_page(runs, q)
 
-    @app.get("/runs/{run_id}", response_class=HTMLResponse)
+    @archive.get("/runs/{run_id}", response_class=HTMLResponse)
     def detail(
         run_id: UUID,
         q: Annotated[str, Query(max_length=256)] = "",
@@ -168,4 +170,5 @@ def build_trace_viewer(reader: TraceReader, password: str) -> FastAPI:
             raise HTTPException(503, archive_error(error)) from error
         return _detail_page(run_id, run, rows, q, _tree(operations))
 
+    app.include_router(archive)
     return app

@@ -22,6 +22,11 @@ services:
     image: ${IMAGE_REF:-mixhound:dev}
     profiles: [observability]
     command: [uvicorn, "mixhound.main:create_trace_viewer", --factory, --host, 0.0.0.0, --port, "8010", --no-access-log]
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8010/live', timeout=2)"]
+      interval: 30s
+      timeout: 3s
+      start_period: 10s
     environment:
       MIXHOUND_OBSERVABILITY__VIEWER_TOKEN: ${MIXHOUND_OBSERVABILITY__VIEWER_TOKEN:-}
     ports:

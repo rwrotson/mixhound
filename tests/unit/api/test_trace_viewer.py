@@ -1,6 +1,7 @@
 from pathlib import Path
 from uuid import uuid4
 
+import pytest
 from fastapi.testclient import TestClient
 
 from mixhound.api.trace_viewer import build_trace_viewer
@@ -14,6 +15,25 @@ class _TraceReader(TraceReader):
 
     def runs(self) -> list[dict[str, object]]:
         return self._runs
+
+
+def test_live_is_public_without_an_archive(tmp_path: Path) -> None:
+    with TestClient(build_trace_viewer(TraceReader(tmp_path), "password")) as client:
+        response = client.get("/live")
+        assert response.status_code == 200
+        assert response.json() == {"status": "ok"}
+
+
+@pytest.mark.parametrize("auth", [None, ("other", "password"), ("mixhound", "incorrect")])
+def test_archive_routes_require_valid_credentials(
+    tmp_path: Path, auth: tuple[str, str] | None
+) -> None:
+    run_id = uuid4()
+    with TestClient(build_trace_viewer(TraceReader(tmp_path), "password")) as client:
+        for path in ("/", f"/runs?run_id={run_id}", f"/runs/{run_id}"):
+            response = client.get(path, auth=auth, follow_redirects=False)
+            assert response.status_code == 401
+            assert response.headers["www-authenticate"] == "Basic"
 
 
 def test_run_picker_shows_matching_runs_and_opens_selection(tmp_path: Path) -> None:
