@@ -502,7 +502,7 @@ class ResultVerifier:
         if not changes:
             return
         key = _link_key(track)
-        found, raw = await self.cache.get(VERIFIED_LINKS.name, key)
+        found, raw = await self.cache.get(VERIFIED_LINKS.storage_namespace, key)
         try:
             old = _LINKS.decode(raw) if found else []
         except ValidationError:
@@ -510,7 +510,10 @@ class ResultVerifier:
         current = [link for url, link in changes.items() if link.reachable is True]
         current += [link for link in old if link.url not in changes]
         await self.cache.set(
-            VERIFIED_LINKS.name, key, _LINKS.encode(current[:MAX_LINKS_CHECKED]), None
+            VERIFIED_LINKS.storage_namespace,
+            key,
+            _LINKS.encode(current[:MAX_LINKS_CHECKED]),
+            VERIFIED_LINKS.ttl,
         )
 
     async def confirm_links(self, state: RunState, result: DiscoveryResearchResult) -> None:

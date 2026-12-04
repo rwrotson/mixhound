@@ -92,7 +92,7 @@ async def test_url_features_are_cached_under_the_recording_key(
     assert first == second == sound()
     assert sizes == [10]
     assert fetch.requests == [("https://cdn.example/clip.m4a?token=1", AUDIO)]
-    assert await cache.get(FEATURES.name, "itunes:page") == (True, asdict(sound()))
+    assert await cache.get(FEATURES.storage_namespace, "itunes:page") == (True, asdict(sound()))
     assert analyzer.available()
 
 
@@ -138,7 +138,7 @@ async def test_unreachable_clip_gives_none() -> None:
 async def test_unreadable_cache_entry_is_measured_again(monkeypatch: pytest.MonkeyPatch) -> None:
     sizes = measured(monkeypatch, sound())
     cache = MemoryCache()
-    await cache.set(FEATURES.name, "key", "not an object", 60)
+    await cache.set(FEATURES.storage_namespace, "key", "not an object", 60)
     analyzer = AudioAnalyzer(
         FakeFetch({"cdn.example/a.mp3": b"a"}), FakeDecoder({b"a": np.ones(3)}), cache
     )

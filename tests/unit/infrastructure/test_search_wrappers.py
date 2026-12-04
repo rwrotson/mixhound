@@ -65,7 +65,7 @@ async def test_empty_results_are_not_cached() -> None:
 
 async def test_an_unreadable_cache_entry_is_searched_again() -> None:
     cache = MemoryCache()
-    await cache.set(SEARCHES.name, "0:q", {"not": "a list"}, 60)
+    await cache.set(SEARCHES.storage_namespace, "0:q", {"not": "a list"}, 60)
     engine = Engine([HIT])
 
     assert await CachedSearch(engine, cache).search("q") == [HIT]

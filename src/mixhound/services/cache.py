@@ -39,14 +39,25 @@ class CacheSpace:
     ttl: float | None
     private: bool = False
 
+    @property
+    def namespace(self) -> str:
+        """The logical namespace used in cache-hit metrics."""
+        return f"investigation-{self.name}" if self.private else self.name
+
+    @property
+    def storage_namespace(self) -> str:
+        """The storage namespace for entries written with the current expiry rules."""
+        # Older runs wrote finite-TTL entries without an expiry.
+        return f"ttl-v1-{self.namespace}" if self.ttl is not None else self.namespace
+
 
 @dataclass
 class _RunReuse:
     research_context_id: UUID | None
     refresh: bool
     hit: Callable[[str], None]
-    values: dict[tuple[str, str], object] = field(default_factory=dict)
-    locks: dict[tuple[str, str], asyncio.Lock] = field(default_factory=dict)
+    values: dict[tuple[CacheSpace, str], object] = field(default_factory=dict)
+    locks: dict[tuple[CacheSpace, str], asyncio.Lock] = field(default_factory=dict)
 
 
 _reuse: ContextVar[_RunReuse | None] = ContextVar("mixhound_run_reuse", default=None)
@@ -85,27 +96,24 @@ def typed_codec[T](
     )
 
 
-def _scoped(space: CacheSpace, key: str, run: _RunReuse) -> tuple[str, str] | None:
-    if space.private and run.research_context_id is None:
-        return None
+def _address(space: CacheSpace, key: str, run: _RunReuse | None) -> tuple[CacheSpace, str] | None:
     if space.private:
-        return f"investigation-{space.name}", f"{run.research_context_id}:{key}"
-    return space.name, key
+        if run is None or run.research_context_id is None:
+            return None
+        key = f"{run.research_context_id}:{key}"
+    return space, key
 
 
 async def cached_value(cache: Cache, space: CacheSpace, key: str) -> object:
     """Read a cached observation without initiating work for a miss."""
     run = _reuse.get()
-    address = (
-        _scoped(space, key, run)
-        if run is not None
-        else (None if space.private else (space.name, key))
-    )
+    address = _address(space, key, run)
     if address is None:
         return None
     if run is not None and address in run.values:
         return run.values[address]
-    _, raw = await cache.get(*address)
+    space, key = address
+    _, raw = await cache.get(space.storage_namespace, key)
     return raw
 
 
@@ -119,15 +127,14 @@ async def remember[T](
     """Return the cached value or compute, store (when the codec keeps it) and return it."""
     codec = codec or CacheCodec[T]()
     run = _reuse.get()
-    if run is not None:
-        scoped = _scoped(space, key, run)
-        if scoped is None:
-            return await compute()
-        async with run.locks.setdefault(scoped, asyncio.Lock()):
-            return await _remember_run(cache, scoped, compute, codec, run)
-    if space.private:
+    address = _address(space, key, run)
+    if address is None:
         return await compute()
-    found, raw = await cache.get(space.name, key)
+    if run is not None:
+        async with run.locks.setdefault(address, asyncio.Lock()):
+            return await _remember_run(cache, address, compute, codec, run)
+    space, key = address
+    found, raw = await cache.get(space.storage_namespace, key)
     if found:
         try:
             return codec.decode(raw)
@@ -135,23 +142,23 @@ async def remember[T](
             pass
     value = await compute()
     if codec.keep(value):
-        await cache.set(space.name, key, codec.encode(value), space.ttl)
+        await cache.set(space.storage_namespace, key, codec.encode(value), space.ttl)
     return value
 
 
 async def _remember_run[T](
     cache: Cache,
-    address: tuple[str, str],
+    address: tuple[CacheSpace, str],
     compute: Callable[[], Awaitable[T]],
     codec: CacheCodec[T],
     run: _RunReuse,
 ) -> T:
-    namespace, key = address
+    space, key = address
     if address in run.values:
-        run.hit(namespace)
+        run.hit(space.namespace)
         return codec.decode(run.values[address])
     if not run.refresh:
-        found, raw = await cache.get(namespace, key)
+        found, raw = await cache.get(space.storage_namespace, key)
         if found:
             try:
                 value = codec.decode(raw)
@@ -159,11 +166,11 @@ async def _remember_run[T](
                 pass
             else:
                 run.values[address] = raw
-                run.hit(namespace)
+                run.hit(space.namespace)
                 return value
     value = await compute()
     if codec.keep(value):
         raw = codec.encode(value)
         run.values[address] = raw
-        await cache.set(namespace, key, raw, None)
+        await cache.set(space.storage_namespace, key, raw, space.ttl)
     return value

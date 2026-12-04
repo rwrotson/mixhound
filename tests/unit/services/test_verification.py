@@ -230,7 +230,7 @@ async def test_sources_are_checked_most_specific_first_until_one_matches() -> No
     }
     assert track.id in run.confirmed
     assert len(cache.entries) == 2  # Unfetchable pages are not cached.
-    assert all(key[0] == PAGE_MATCHES.name for key in cache.entries)
+    assert all(key[0] == PAGE_MATCHES.storage_namespace for key in cache.entries)
     assert "https://example.org/artist" not in [url for url, _ in fetch.requests]
 
 
