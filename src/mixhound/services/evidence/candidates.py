@@ -11,6 +11,7 @@ from mixhound.models.domain import (
 )
 from mixhound.models.research import ResearchCandidate, ResearchOutput
 from mixhound.services.evidence.links import _link_target, _service, _split_alternate
+from mixhound.services.urls import parse_http_url
 
 
 def candidate_track(
@@ -30,6 +31,8 @@ def candidate_track(
             closest.append(value)
     links: list[DiscoveryListeningLink] = []
     for url in dict.fromkeys(candidate.listening_urls):
+        if parse_http_url(url) is None:
+            continue
         service = _service(url)
         links.append(
             DiscoveryListeningLink(
@@ -66,6 +69,7 @@ def candidate_track(
                 cover_quote=source.cover_quote,
             )
             for source in candidate.sources
+            if parse_http_url(source.url) is not None
         ],
         listening_links=links,
         discovery_paths=[

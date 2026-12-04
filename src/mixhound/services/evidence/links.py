@@ -3,7 +3,7 @@ from urllib.parse import urlsplit
 from mixhound.models.domain import DiscoveryTrack
 from mixhound.services.identity import canonical_name, name_variants
 from mixhound.services.listening import supported_link
-from mixhound.services.urls import host_matches
+from mixhound.services.urls import host_matches, parse_http_url
 
 _STREAMING_HOSTS = {
     "open.spotify.com": "Spotify",
@@ -66,7 +66,10 @@ SONIC_EVIDENCE_TARGETS = {"track", "album", "review", "other"}
 def has_sonic_evidence(track: DiscoveryTrack) -> bool:
     """Whether the research cites a source that can describe how this recording sounds."""
     for source in track.sources:
-        host = (urlsplit(source.url).hostname or "").lower()
+        parts = parse_http_url(source.url)
+        if parts is None:
+            continue
+        host = (parts.hostname or "").lower()
         if (
             source.claim.strip()
             and source.target_type in SONIC_EVIDENCE_TARGETS

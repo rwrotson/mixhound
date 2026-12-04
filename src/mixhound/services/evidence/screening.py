@@ -1,5 +1,4 @@
 from dataclasses import dataclass, field
-from urllib.parse import urlsplit
 from uuid import UUID
 
 from mixhound.models.domain import (
@@ -14,15 +13,11 @@ from mixhound.services.evidence.scores import selection_score
 from mixhound.services.exclusions import NO_EXCLUSIONS, Exclusions, history_key, identity_keys
 from mixhound.services.identity import canonical_name, normalize
 from mixhound.services.run_trace import observe_candidate
+from mixhound.services.urls import parse_http_url
 
 
 class ResearchEvidenceError(MixhoundError, ValueError):
     """A research answer violates the publication contract."""
-
-
-def _http_url(url: str) -> bool:
-    parts = urlsplit(url)
-    return parts.scheme in {"http", "https"} and bool(parts.hostname) and not parts.username
 
 
 @dataclass
@@ -95,15 +90,15 @@ def _correct_urls(track: DiscoveryTrack, screen: _Screen) -> None:
         if not path.strategy.strip() or not path.explanation.strip():
             screen.note(track, "Incomplete discovery path", "corrected")
             track.discovery_paths.remove(path)
-        elif path.source_url and not _http_url(path.source_url):
+        elif path.source_url is not None and parse_http_url(path.source_url) is None:
             screen.note(track, "Invalid discovery URL", "corrected")
             track.discovery_paths.remove(path)
     for source in list(track.sources):
-        if not _http_url(source.url):
+        if parse_http_url(source.url) is None:
             screen.note(track, "Invalid source URL", "corrected")
             track.sources.remove(source)
     for link in list(track.listening_links):
-        if not _http_url(link.url):
+        if parse_http_url(link.url) is None:
             screen.note(track, "Invalid listening URL", "corrected")
             track.listening_links.remove(link)
 

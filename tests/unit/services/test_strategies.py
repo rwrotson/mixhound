@@ -179,6 +179,7 @@ def test_candidates_without_sonic_evidence_stay_leads() -> None:
     guessed = track(
         ("https://listenbrainz.org/artist/1", "artist"),
         ("https://open.spotify.com/track/1", "track"),
+        ("https://[broken", "track"),
     )
     researched = track(("https://example.bandcamp.com/album/x", "album"))
     assert not has_sonic_evidence(guessed)

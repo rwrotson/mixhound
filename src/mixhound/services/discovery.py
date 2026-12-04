@@ -340,6 +340,7 @@ def _keep_salvage(state: RunState, code: str) -> None:
         screen_research_result(result, state.run.input, state.exclusions)
     except Exception:
         log.exception("discovery_salvage_screen_failed run=%s", state.run.id)
+        return
     leads = [
         track
         for track in result.results + result.unverified_leads

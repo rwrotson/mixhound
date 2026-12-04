@@ -4,7 +4,7 @@ from urllib.parse import urlsplit
 from mixhound.models.domain import DiscoveryListeningLink, DiscoveryResearchResult, DiscoveryTrack
 from mixhound.models.research import LinkSearchOutput
 from mixhound.services.identity import WantedRecording, identity_matches
-from mixhound.services.urls import host_matches
+from mixhound.services.urls import host_matches, parse_http_url
 
 MIN_LISTENING_SERVICES = 2
 
@@ -137,7 +137,10 @@ def wanted(track: DiscoveryTrack) -> WantedRecording:
 
 def service_name(url: str) -> str | None:
     """The playable service a URL belongs to, if any."""
-    host = (urlsplit(url).hostname or "").lower()
+    parts = parse_http_url(url)
+    if parts is None:
+        return None
+    host = (parts.hostname or "").lower()
     for name, domains in SUPPORTED_SERVICES.items():
         if any(host_matches(host, domain) for domain in domains):
             return {

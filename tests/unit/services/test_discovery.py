@@ -699,6 +699,50 @@ async def test_cancelled_research_offers_no_fallback() -> None:
     assert state.run.unverified_leads == []
 
 
+@pytest.mark.parametrize("malformed", ["https://[broken", "https://example.org:invalid"])
+async def test_malformed_research_urls_preserve_valid_leads_and_artist_exclusions(
+    malformed: str,
+) -> None:
+    state = run_state(excluded_artists=["Codeine"])
+    valid_path = ResearchPath(strategy="label", explanation="Shared label", source_url=REVIEW)
+    output = words(
+        similarity_score=15,
+        discovery_paths=[
+            valid_path.model_copy(update={"source_url": malformed}),
+            valid_path,
+        ],
+        listening_urls=[malformed, TRACK_PAGE],
+    )
+    output.candidates[0].sources.append(
+        ResearchSource(url=malformed, claim="Track listing", target_type="track")
+    )
+    output.candidates.append(candidate(artist="Codeine", title="D"))
+    flow, _ = discovery(
+        {
+            "research": output,
+            "listening": LinkSearchOutput(
+                links=[FoundLink(artist="Low", title="Words", url=malformed)]
+            ),
+        }
+    )
+
+    await flow.execute(state, HISTORY)
+
+    run = state.run
+    assert (run.status, run.partial, run.failure_code) == ("completed", False, None)
+    assert run.results == []
+    [lead] = run.unverified_leads
+    assert (lead.artist, lead.title) == ("Low", "Words")
+    assert [path.source_url for path in lead.discovery_paths] == [REVIEW]
+    assert REVIEW in {source.url for source in lead.sources}
+    assert malformed not in {source.url for source in lead.sources}
+    assert [link.url for link in lead.listening_links] == [TRACK_PAGE]
+    assert {item.reason for item in state.rejections} >= {
+        "Invalid discovery URL",
+        "Excluded artist",
+    }
+
+
 async def test_failure_after_research_keeps_its_results_as_unverified_leads(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -721,13 +765,24 @@ async def test_failure_after_research_keeps_its_results_as_unverified_leads(
 
 
 def test_failure_before_research_offers_the_catalog_pool() -> None:
-    state = run_state()
-    state.pool = [{"artist": "Low", "title": "Words", "via": "lastfm similar track"}]
+    state = run_state(excluded_artists=["Codeine"])
+    state.pool = [
+        {
+            "artist": "Low",
+            "title": "Words",
+            "via": "lastfm similar track",
+            "url": "https://[broken",
+        },
+        {"artist": "Codeine", "title": "D"},
+    ]
     _record_failure(state, RuntimeError("boom"))
 
     run = state.run
     assert (run.status, run.partial) == ("failed", True)
-    assert [(track.title, track.researched) for track in run.unverified_leads] == [("Words", False)]
+    [lead] = run.unverified_leads
+    assert (lead.artist, lead.title, lead.researched) == ("Low", "Words", False)
+    assert lead.discovery_paths == []
+    assert lead.sources == []
 
 
 def test_failure_without_anything_to_keep_is_not_partial() -> None:
@@ -737,9 +792,9 @@ def test_failure_without_anything_to_keep_is_not_partial() -> None:
     assert (state.run.status, state.run.partial) == ("failed", False)
 
 
-def test_salvage_survives_a_screening_failure(monkeypatch: pytest.MonkeyPatch) -> None:
-    state = run_state()
-    state.pool = [{"artist": "Low", "title": "Words"}]
+def test_salvage_publishes_no_leads_when_screening_fails(monkeypatch: pytest.MonkeyPatch) -> None:
+    state = run_state(excluded_artists=["Codeine"])
+    state.pool = [{"artist": "Low", "title": "Words"}, {"artist": "Codeine", "title": "D"}]
 
     def broken(*_: object) -> None:
         raise ValueError("bad")
@@ -747,7 +802,12 @@ def test_salvage_survives_a_screening_failure(monkeypatch: pytest.MonkeyPatch) -
     monkeypatch.setattr("mixhound.services.discovery.screen_research_result", broken)
     _record_failure(state, RuntimeError("boom"))
 
-    assert [track.title for track in state.run.unverified_leads] == ["Words"]
+    assert (state.run.status, state.run.failure_code, state.run.partial) == (
+        "failed",
+        "process_failure",
+        False,
+    )
+    assert state.run.unverified_leads == []
 
 
 def test_previously_shown_leads_share_one_upgrade_slot() -> None:
