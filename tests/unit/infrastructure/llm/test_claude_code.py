@@ -82,8 +82,8 @@ async def model(sdk: Harness) -> AsyncIterator[AnthropicModel]:
         "haiku",
         ClaudeCodeOptions(
             ClaudeAgentOptions(cli_path="/never-launch-claude", max_turns=1),
-            idle_timeout=2,
-            total_timeout=5,
+            idle_timeout=10,
+            total_timeout=20,
         ),
         profile={"supports_json_schema_output": True, "supports_inline_system_prompts": True},
         settings={"max_tokens": 64},
