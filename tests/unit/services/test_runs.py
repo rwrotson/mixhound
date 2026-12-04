@@ -22,6 +22,7 @@ from mixhound.models.domain import (
 from mixhound.models.state import RunProgress, RunStatusEvent
 from mixhound.services.context import exclusions_from_history
 from mixhound.services.evidence.screening import exclusion_reason
+from mixhound.services.ports import Job
 from mixhound.services.run_state import RunState
 from mixhound.services.run_trace import RunTrace, TraceEvent
 from mixhound.services.runs import (
@@ -338,6 +339,81 @@ async def test_shutdown_interrupts_queue_without_starting_new_runs() -> None:
     assert not harness.service.ready
     with pytest.raises(RunRejectedError, match="shutting down"):
         await harness.service.create(second.id, "More", [positive()], DiscoverySettings())
+
+
+async def test_shutdown_interrupts_a_dispatched_run_waiting_to_start() -> None:
+    allow_start = asyncio.Event()
+    entering_job = asyncio.Event()
+    stopping = asyncio.Event()
+
+    class ObservedQueue(AsyncioRunQueue):
+        async def submit(self, run_id: UUID, job: Job) -> int:
+            async def observed_job() -> None:
+                await allow_start.wait()
+                entering_job.set()
+                await job()
+
+            return await super().submit(run_id, observed_job)
+
+    harness = Harness(queue=ObservedQueue())
+    session = await harness.session()
+    run = await harness.service.create(session.id, "More", [positive()], DiscoverySettings())
+
+    async def shutdown() -> None:
+        stopping.set()
+        await harness.service.shutdown()
+
+    async with harness.service.lock:
+        stop = asyncio.create_task(shutdown())
+        await stopping.wait()
+        allow_start.set()
+        await entering_job.wait()
+        assert harness.queue.queued() == []
+
+    await stop
+
+    interrupted = await stored(harness, run.id)
+    assert (interrupted.status, interrupted.failure_code) == ("failed", "interrupted")
+    assert interrupted.finished_at is not None
+    assert await statuses(harness, run.id) == ["queued", "failed"]
+    assert harness.executor.calls == []
+
+
+async def test_shutdown_waits_for_finalization_after_repeated_cancellation() -> None:
+    saving = asyncio.Event()
+    allow_save = asyncio.Event()
+    closing = asyncio.Event()
+
+    class PausedRuns(MemoryRuns):
+        async def save(self, run: DiscoveryRun) -> None:
+            if run.status == "completed":
+                saving.set()
+                await allow_save.wait()
+            await super().save(run)
+
+    class ObservedQueue(AsyncioRunQueue):
+        async def close(self) -> None:
+            # Resume the test after the cancellation sent by close reaches the job.
+            asyncio.get_running_loop().call_soon(closing.set)
+            await super().close()
+
+    harness = Harness(runs=PausedRuns(), queue=ObservedQueue())
+    session = await harness.session()
+    run = await harness.service.create(session.id, "More", [positive()], DiscoverySettings())
+    await saving.wait()
+    job = harness.queue.task
+    assert job is not None
+    assert (await harness.service.cancel(run.id)).status == "running"
+
+    stop = asyncio.create_task(harness.service.shutdown())
+    await closing.wait()
+    finishing = not job.done()
+    allow_save.set()
+    await stop
+
+    assert finishing
+    assert (await stored(harness, run.id)).status == "completed"
+    assert await statuses(harness, run.id) == ["queued", "running", "completed"]
 
 
 async def test_shutdown_survives_an_unreadable_queued_run() -> None:

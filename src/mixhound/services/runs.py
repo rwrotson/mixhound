@@ -110,6 +110,8 @@ class RunService:
         self.traces: dict[UUID, RunTrace] = {}
         # Serialises run creation, cancellation and shutdown with the start of a queued run.
         self.lock = asyncio.Lock()
+        # A dispatched job can still be waiting for this lock before it starts.
+        self.pending: dict[UUID, None] = {}
         self.active: dict[UUID, RunState] = {}
         self.cancelled: set[UUID] = set()
 
@@ -170,6 +172,7 @@ class RunService:
             except BaseException:
                 await self.queue.cancel(run.id)
                 raise
+            self.pending[run.id] = None
             self._queue_trace(run, position)
             self.events.emit(run, position)
             return run
@@ -229,6 +232,7 @@ class RunService:
                 return run
             if not await self.queue.cancel(run_id):
                 raise RunNotActiveError("Run is not active")
+            self.pending.pop(run_id, None)
             run.status, run.finished_at = "cancelled", now_utc()
             saved = await self._store(run)
             self._close_trace(run, saved)
@@ -281,25 +285,29 @@ class RunService:
         """Stop accepting runs, cancel the active one and interrupt the queued ones."""
         async with self.lock:
             self.closing = True
-            queued = self.queue.queued()
             self.cancelled.update(self.active)
         await self.queue.close()
-        for run_id in queued:
-            try:
-                run = await self.runs.get(run_id)
-                if run is not None and run.status == "queued":
-                    await self._interrupt(run)
-            except Exception:
-                log.exception("run_interrupt_failed run=%s", run_id)
+        async with self.lock:
+            for run_id in self.pending:
+                try:
+                    run = await self.runs.get(run_id)
+                    if run is not None and run.status == "queued":
+                        await self._interrupt(run)
+                except Exception:
+                    log.exception("run_interrupt_failed run=%s", run_id)
+            self.pending.clear()
 
     async def _execute(self, run_id: UUID) -> None:
         """Run one queued run and store how it ended."""
         async with self.lock:
+            if self.closing:
+                return
             run = await self.runs.get(run_id)
-        if run is None or run.status != "queued":
-            return
-        state = RunState(run, cancelled=lambda: run_id in self.cancelled)
-        self.active[run_id] = state
+            self.pending.pop(run_id, None)
+            if run is None or run.status != "queued":
+                return
+            state = RunState(run, cancelled=lambda: run_id in self.cancelled)
+            self.active[run_id] = state
         try:
             with trace_scope(self.traces.get(run_id)):
                 diagnostic = await self._run(state)
@@ -308,7 +316,13 @@ class RunService:
                 try:
                     await asyncio.shield(finish)
                 except asyncio.CancelledError:
-                    await asyncio.shield(finish)
+                    # Keep the queue job alive even if cancellation arrives again.
+                    while not finish.done():
+                        try:
+                            await asyncio.shield(finish)
+                        except asyncio.CancelledError:
+                            continue
+                    finish.result()
                     raise
         finally:
             self.active.pop(run_id, None)
