@@ -1,12 +1,16 @@
+import numpy as np
+import pytest
+
 from mixhound.infrastructure.cache import MemoryCache
 from mixhound.models.domain import DiscoveryReference, DiscoveryRunInput, DiscoverySettings
+from mixhound.services import audio
 from mixhound.services.audio import AudioAnalyzer
+from mixhound.services.audio_features import AudioFeatures
 from mixhound.services.exclusions import Exclusions
 from mixhound.services.identity import recording_key
-from mixhound.services.ports import CatalogLead, CatalogRecording, LeadGroup, Preview
+from mixhound.services.ports import CatalogLead, CatalogRecording, LeadGroup, Preview, Samples
 from mixhound.services.seed import LeadPool, Seeder, reference_leads
 from tests.fakes import FakeCatalog, FakeDecoder, FakeFetch
-from tests.support.factories import clicks
 
 
 def lead(
@@ -144,20 +148,31 @@ def test_lead_groups_follow_v1_order_and_caps() -> None:
     assert [len(group) for group in groups] == [15, 8, 6]
 
 
-async def test_reference_audio_comes_from_the_first_preview_that_decodes() -> None:
+async def test_reference_audio_comes_from_the_first_preview_that_decodes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     previews = (
         Preview("itunes", "https://music.apple.com/x", "https://audio.example/broken.m4a"),
         Preview("spotify", "https://open.spotify.com/track/1", "https://audio.example/ok.mp3"),
     )
     catalog = FakeCatalog({("Low", "Words"): CatalogRecording("Low", "Words", previews=previews)})
     fetch = FakeFetch({"audio.example/broken.m4a": b"broken", "audio.example/ok.mp3": b"ok"})
-    decoder = FakeDecoder({b"broken": ValueError("bad"), b"ok": clicks(100)})
+    decoded_samples = np.ones(1)
+    decoder = FakeDecoder({b"broken": ValueError("bad"), b"ok": decoded_samples})
     words = reference("Low", "Words")
+    expected = AudioFeatures(100, 0.6, -20, 5, 1500, 3000, 0.1, 0.3, 0.5, 0.05, 2)
+
+    def measure(samples: Samples) -> AudioFeatures:
+        assert samples is decoded_samples
+        return expected
+
+    monkeypatch.setattr(audio, "features", measure)
 
     lookup = await Seeder(catalog, AudioAnalyzer(fetch, decoder, MemoryCache())).lookup(words)
 
     facts = lookup.facts
-    assert facts.audio is not None
+    assert decoder.decoded == [b"broken", b"ok"]
+    assert facts.audio == expected
     assert facts.preview_url == "https://open.spotify.com/track/1"
 
 
