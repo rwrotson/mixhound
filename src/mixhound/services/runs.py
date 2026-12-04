@@ -141,10 +141,7 @@ class RunService:
                 reference.polarity == "positive" for reference in references
             ):
                 raise InvalidResearchInputError("A prompt and a positive reference are required")
-            for run_id in session.run_ids:
-                previous = await self.runs.get(run_id)
-                if previous is not None and previous.status in ACTIVE_STATUSES:
-                    raise RunRejectedError("Session already has an active run")
+            previous_runs = await self._previous_runs(session)
             run = DiscoveryRun(
                 session_id=session_id,
                 input=DiscoveryRunInput(
@@ -156,7 +153,7 @@ class RunService:
                     repeat_investigation_ids=repeat_investigations(
                         session_id, settings.repeat_scope, project_investigation_ids
                     ),
-                    feedback=await feedback_snapshot(self.runs, session),
+                    feedback=feedback_snapshot(previous_runs, session),
                     refinement=bool(session.run_ids),
                     refresh=refresh,
                 ),
@@ -176,6 +173,17 @@ class RunService:
             self._queue_trace(run, position)
             self.events.emit(run, position)
             return run
+
+    async def _previous_runs(self, session: Investigation) -> list[DiscoveryRun]:
+        found: dict[UUID, DiscoveryRun] = {}
+        for run_id in dict.fromkeys(session.run_ids):
+            previous = await self.runs.get(run_id)
+            if previous is None:
+                continue
+            if previous.status in ACTIVE_STATUSES:
+                raise RunRejectedError("Session already has an active run")
+            found[run_id] = previous
+        return [found[run_id] for run_id in session.run_ids if run_id in found]
 
     async def _attach_run(self, session: Investigation, run_id: UUID) -> None:
         def attach(latest: Investigation) -> None:

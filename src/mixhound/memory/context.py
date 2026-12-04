@@ -1,8 +1,15 @@
+from collections import defaultdict
 from dataclasses import dataclass
 from uuid import UUID
 
 from mixhound.memory.repository import RunRepository, SessionRepository
-from mixhound.models.domain import DiscoveryRun, DiscoveryTrack, Investigation, RepeatScope
+from mixhound.models.domain import (
+    DiscoveryRun,
+    DiscoveryTrack,
+    FeedbackState,
+    Investigation,
+    RepeatScope,
+)
 
 
 @dataclass(frozen=True)
@@ -63,15 +70,18 @@ async def run_history(
     )
 
 
-async def feedback_snapshot(runs: RunRepository, session: Investigation) -> list[dict[str, object]]:
+def feedback_snapshot(runs: list[DiscoveryRun], session: Investigation) -> list[dict[str, object]]:
     """Marks, notes and exclusions on earlier results of the session."""
+    states: defaultdict[UUID, FeedbackState] = defaultdict(FeedbackState)
+    for event in session.feedback_events:
+        states[event.track_id].apply(event)
+
     snapshot: list[dict[str, object]] = []
-    for run_id in session.run_ids:
-        prior = await runs.get(run_id)
-        if prior is None:
-            continue
+    for prior in runs:
         for track in prior.results + prior.unverified_leads:
-            state = session.feedback_for(track.id)
+            state = states.get(track.id)
+            if state is None:
+                continue
             marked = state.polarity != "neutral"
             if marked or state.excluded or state.avoid_similar or state.tags:
                 snapshot.append(
@@ -83,7 +93,7 @@ async def feedback_snapshot(runs: RunRepository, session: Investigation) -> list
                         "reason": state.text if marked else None,
                         "excluded": state.excluded,
                         "avoid_similar": state.avoid_similar,
-                        "tags": state.tags,
+                        "tags": state.tags.copy(),
                         "audio": track.audio_features if marked else None,
                         **(
                             {"version_qualifier": track.version_qualifier}

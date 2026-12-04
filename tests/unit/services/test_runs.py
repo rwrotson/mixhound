@@ -198,6 +198,43 @@ async def test_refinement_snapshots_feedback_and_drops_neutral_references() -> N
     assert harness.executor.calls == [(run.id, 1)]
 
 
+async def test_submission_reads_each_prior_run_once() -> None:
+    allow_start = asyncio.Event()
+
+    class GatedQueue(AsyncioRunQueue):
+        async def submit(self, run_id: UUID, job: Job) -> int:
+            async def gated_job() -> None:
+                await allow_start.wait()
+                await job()
+
+            return await super().submit(run_id, gated_job)
+
+    runs = FlakyRuns()
+    harness = Harness(runs=runs, queue=GatedQueue())
+    session = await harness.session()
+    track = DiscoveryTrack(artist="Earlier", title="Result")
+    first = DiscoveryRun(
+        session_id=session.id, input=DiscoveryRunInput(), status="completed", results=[track]
+    )
+    second = DiscoveryRun(session_id=session.id, input=DiscoveryRunInput(), status="failed")
+    await runs.save(first)
+    await runs.save(second)
+    missing = uuid4()
+    session.run_ids = [first.id, missing, second.id, first.id]
+    session.feedback_events = [FeedbackEvent(run_id=first.id, track_id=track.id, action="exclude")]
+    await harness.sessions.save(session)
+    reads: list[UUID] = []
+    runs.on_get = reads.append
+
+    try:
+        run = await harness.service.create(session.id, "More", [positive()], DiscoverySettings())
+        assert reads == [first.id, missing, second.id]
+        assert [item["artist"] for item in run.input.feedback] == ["Earlier", "Earlier"]
+    finally:
+        allow_start.set()
+        await harness.idle()
+
+
 @pytest.mark.parametrize(
     ("instructions", "references"),
     [
