@@ -1,6 +1,7 @@
 import asyncio
 import fcntl
 import json
+import logging
 import os
 import threading
 import time
@@ -26,6 +27,7 @@ from mixhound.services.errors import ConflictError
 from mixhound.services.graph.snapshot import GraphSnapshot
 
 DIAGNOSTICS_DAYS = 30
+log = logging.getLogger(__name__)
 
 
 class StoredDataError(ConflictError):
@@ -302,14 +304,19 @@ class FileRuns:
         await self.store.run(save)
 
     async def unfinished(self) -> list[DiscoveryRun]:
-        """Return runs left queued or running."""
+        """Return readable runs left queued or running."""
 
         def read() -> list[DiscoveryRun]:
-            found = (
-                self.store.read(path, DiscoveryRun)
-                for path in sorted((self.store.root / "runs").glob("*.json"))
-            )
-            return [run for run in found if run is not None and run.status in ACTIVE_STATUSES]
+            unfinished: list[DiscoveryRun] = []
+            for path in sorted((self.store.root / "runs").glob("*.json")):
+                try:
+                    run = self.store.read(path, DiscoveryRun)
+                except StoredDataError:
+                    log.warning("run_recovery_file_unreadable path=%s", path)
+                    continue
+                if run is not None and run.status in ACTIVE_STATUSES:
+                    unfinished.append(run)
+            return unfinished
 
         return await self.store.run(read)
 

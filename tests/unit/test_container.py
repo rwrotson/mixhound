@@ -1,6 +1,7 @@
 import asyncio
 from pathlib import Path
 from types import SimpleNamespace
+from uuid import UUID
 
 import httpx
 import pytest
@@ -176,6 +177,27 @@ async def test_container_reconciles_runs_a_previous_process_left(tmp_path: Path)
         assert await container.sessions.list_all() == [session]
 
     assert (run.status, run.failure_code) == ("failed", "interrupted")
+
+
+async def test_container_reconciles_queued_run_beside_malformed_file(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    settings = Settings(data_dir=tmp_path, cache=CacheSettings(enabled=False))
+    async with open_container(settings) as container:
+        session = DiscoverySession(name="Test")
+        await container.repositories.sessions.save(session)
+        queued = DiscoveryRun(session_id=session.id, input=DiscoveryRunInput())
+        await container.repositories.runs.save(queued)
+
+    malformed = tmp_path / "store" / "runs" / f"{UUID(int=0)}.json"
+    malformed.write_bytes(b"{")
+
+    async with open_container(settings) as container:
+        run = await container.runs.get(queued.id)
+
+    assert (run.status, run.failure_code) == ("failed", "interrupted")
+    assert malformed.read_bytes() == b"{"
+    assert str(malformed) in caplog.text
 
 
 async def test_second_process_does_not_own_the_runs(tmp_path: Path) -> None:
