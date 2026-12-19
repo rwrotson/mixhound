@@ -2,7 +2,7 @@
 
 Opt-in evaluation of discovery runs on fixed reference sets with real models, built on
 [pydantic-evals](https://ai.pydantic.dev/evals/). The runs spend subscription quota or API credit and
-reach the network (deadwax, Brave, the LLM), so they are not part of `poe check`. The offline tests in
+reach the network (uyedig, Brave, the LLM), so they are not part of `poe check`. The offline tests in
 `tests/unit/evals/` do run in `poe check`; they keep the harness working.
 
 ```bash

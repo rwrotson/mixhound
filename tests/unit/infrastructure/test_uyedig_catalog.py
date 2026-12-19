@@ -5,7 +5,8 @@ from uuid import uuid4
 
 import httpx
 import pytest
-from deadwax import (
+from pydantic import SecretStr
+from uyedig import (
     AdapterError,
     AlbumQuery,
     ArtistIdentity,
@@ -13,8 +14,6 @@ from deadwax import (
     Capability,
     CatalogExpansion,
     Credit,
-    Deadwax,
-    DeadwaxError,
     Dossier,
     Entity,
     EntityKind,
@@ -42,18 +41,19 @@ from deadwax import (
     TextKind,
     TrackQuery,
     UnresolvedQuery,
+    Uyedig,
+    UyedigError,
     VersionInfo,
     VersionKind,
     WorkPerformance,
 )
-from pydantic import SecretStr
 
-from mixhound.config import DeadwaxSettings
+from mixhound.config import UyedigSettings
 from mixhound.infrastructure.cache import MemoryCache
-from mixhound.infrastructure.catalogs.deadwax import (
+from mixhound.infrastructure.catalogs.uyedig import (
     CANDIDATE_FACETS,
     LINK_FACETS,
-    DeadwaxCatalog,
+    UyedigCatalog,
     lookup_config,
     open_catalog,
     recording,
@@ -144,15 +144,15 @@ class FakeClient:
         return self.works
 
 
-def catalog(result: Dossier | Exception) -> tuple[DeadwaxCatalog, FakeClient]:
+def catalog(result: Dossier | Exception) -> tuple[UyedigCatalog, FakeClient]:
     client = FakeClient(result)
-    return DeadwaxCatalog(client), client
+    return UyedigCatalog(client), client
 
 
 async def test_catalog_enumeration_keeps_partial_tracklist_and_work_provenance() -> None:
     client = FakeClient(dossier())
     fresh = FakeClient(dossier())
-    adapter = DeadwaxCatalog(client, fresh=fresh)
+    adapter = UyedigCatalog(client, fresh=fresh)
     release_page = "https://www.discogs.com/release/10"
     work_page = f"{MB}/work/work"
     recording = Entity(
@@ -232,7 +232,7 @@ async def test_enumeration_skips_group_ids_and_keeps_missing_sources_local() -> 
     assert await adapter.enumerate_recordings(CatalogId("discogs_release", ""), limit=3) is None
     assert not client.expansions
     assert await adapter.enumerate_recordings(CatalogId("discogs_release", "10"), limit=3) is None
-    failing, _ = catalog(DeadwaxError("offline"))
+    failing, _ = catalog(UyedigError("offline"))
     with pytest.raises(CatalogUnavailableError, match="offline"):
         await failing.enumerate_recordings(CatalogId("discogs_release", "10"), limit=3)
 
@@ -265,7 +265,7 @@ async def test_recording_work_id_retains_source_when_work_relations_are_absent()
 async def test_public_catalog_results_cross_investigations_and_refresh_uses_fresh_client() -> None:
     first = FakeClient(dossier())
     second = FakeClient(dossier(identity=RecordIdentity()))
-    adapter = DeadwaxCatalog(first, fresh=second, cache=MemoryCache())
+    adapter = UyedigCatalog(first, fresh=second, cache=MemoryCache())
     for refresh in (False, False, True, False):
         with run_reuse(uuid4(), refresh=refresh, hit=lambda _: None):
             result = await adapter.reference("Radiohead", "Reckoner")
@@ -834,10 +834,10 @@ async def test_explore_label_reads_real_hierarchy_and_caps_catalog_releases(tmp_
         paths.append(request.url.path)
         return httpx.Response(200, json=routes[request.url.path])
 
-    config = lookup_config(DeadwaxSettings(sources=["discogs"], cache_enabled=False), tmp_path)
+    config = lookup_config(UyedigSettings(sources=["discogs"], cache_enabled=False), tmp_path)
     label = CatalogEntity(CatalogEntityType.LABEL, "Label", ids=(CatalogId("discogs_label", "5"),))
-    async with Deadwax(config, transport=httpx.MockTransport(response)) as client:
-        found = await DeadwaxCatalog(client).explore(label)
+    async with Uyedig(config, transport=httpx.MockTransport(response)) as client:
+        found = await UyedigCatalog(client).explore(label)
 
     assert paths == ["/labels/5", "/labels/5/releases"]
     assert found is not None
@@ -891,13 +891,13 @@ async def test_a_failing_identity_source_makes_the_catalog_unavailable(kind: Err
         await catalog(failed)[0].candidate("Radiohead", "Reckoner")
 
 
-async def test_a_deadwax_error_makes_the_catalog_unavailable() -> None:
+async def test_a_uyedig_error_makes_the_catalog_unavailable() -> None:
     with pytest.raises(CatalogUnavailableError, match="broken"):
-        await catalog(DeadwaxError("broken"))[0].reference("Radiohead", "Reckoner")
+        await catalog(UyedigError("broken"))[0].reference("Radiohead", "Reckoner")
 
 
 def test_lookup_config_maps_settings_and_secrets(tmp_path: Path) -> None:
-    settings = DeadwaxSettings(
+    settings = UyedigSettings(
         contact="ops@example.org",
         adapter_timeout=12,
         sources=["musicbrainz", "itunes"],
@@ -910,11 +910,11 @@ def test_lookup_config_maps_settings_and_secrets(tmp_path: Path) -> None:
 
     assert config.http.contact == "ops@example.org"
     assert (config.adapter_timeout, config.default_sources) == (12, ("musicbrainz", "itunes"))
-    assert (config.cache.enabled, config.cache.path) == (False, tmp_path / "deadwax-cache")
+    assert (config.cache.enabled, config.cache.path) == (False, tmp_path / "uyedig-cache")
     assert config.sources.lastfm.api_key == SecretStr("lf")
     assert config.sources.spotify.client_id == SecretStr("id")
     assert config.sources.discogs.token is None
-    assert lookup_config(DeadwaxSettings(), tmp_path).default_sources == (
+    assert lookup_config(UyedigSettings(), tmp_path).default_sources == (
         "musicbrainz",
         "itunes",
         "odesli",
@@ -929,21 +929,21 @@ def test_lookup_config_maps_settings_and_secrets(tmp_path: Path) -> None:
         "youtube",
         "genius",
     )
-    assert lookup_config(DeadwaxSettings(sources=[]), tmp_path).default_sources == ()
+    assert lookup_config(UyedigSettings(sources=[]), tmp_path).default_sources == ()
 
 
 async def test_real_client_runs_offline_over_a_mock_transport(tmp_path: Path) -> None:
     def not_found(request: httpx.Request) -> httpx.Response:
         return httpx.Response(404, json={"error": "Not Found"})
 
-    config = lookup_config(DeadwaxSettings(sources=["musicbrainz"], cache_enabled=False), tmp_path)
-    async with Deadwax(config, transport=httpx.MockTransport(not_found)) as client:
-        assert await DeadwaxCatalog(client).candidate("Nobody", "Nothing") is None
+    config = lookup_config(UyedigSettings(sources=["musicbrainz"], cache_enabled=False), tmp_path)
+    async with Uyedig(config, transport=httpx.MockTransport(not_found)) as client:
+        assert await UyedigCatalog(client).candidate("Nobody", "Nothing") is None
 
 
 async def test_open_catalog_opens_one_client(tmp_path: Path) -> None:
-    async with open_catalog(DeadwaxSettings(cache_enabled=False), tmp_path) as opened:
-        assert isinstance(opened.client, Deadwax)
+    async with open_catalog(UyedigSettings(cache_enabled=False), tmp_path) as opened:
+        assert isinstance(opened.client, Uyedig)
 
 
 async def test_deep_catalog_enables_nts_and_widens_cover_lookup(
@@ -953,14 +953,14 @@ async def test_deep_catalog_enables_nts_and_widens_cover_lookup(
     response = dossier()
 
     async def lookup(
-        _client: Deadwax, request: Request, *, include: tuple[str, ...] | None = None
+        _client: Uyedig, request: Request, *, include: tuple[str, ...] | None = None
     ) -> Dossier:
         calls.append((request, include))
         return response
 
-    monkeypatch.setattr(Deadwax, "lookup", lookup)
+    monkeypatch.setattr(Uyedig, "lookup", lookup)
     async with open_catalog(
-        DeadwaxSettings(sources=["musicbrainz"]), tmp_path, MemoryCache()
+        UyedigSettings(sources=["musicbrainz"]), tmp_path, MemoryCache()
     ) as catalog:
         await catalog.reference("Radiohead", "Reckoner")
         await catalog.reference("Radiohead", "Reckoner", profile="deep")

@@ -14,7 +14,7 @@ dependencies = [
     "anthropic>=2.11.0",
     "anyio>=4.16.0",
     "claude-agent-sdk>=0.2.186",
-    "deadwax @ git+https://github.com/rwrotson/deadwax@v0.3.0",
+    "uyedig @ git+https://github.com/uye-ltd/uyedig@v0.10.0",
     "fastapi>=0.120.0",
     "httpx>=0.28.1",
     "httpx2>=2.16.2",
@@ -73,7 +73,7 @@ module-name = "mixhound"
 module-root = "src"
 
 [tool.uv.sources]
-deadwax = { git = "https://github.com/rwrotson/deadwax", tag = "v0.3.0" }
+uyedig = { git = "https://github.com/uye-ltd/uyedig", tag = "v0.10.0" }
 
 
 # PYTEST -----------------------------------------------------------------------
@@ -222,14 +222,14 @@ forbidden_modules = [
 ]
 
 [[tool.importlinter.contracts]]
-name = "Only infrastructure talks to deadwax"
+name = "Only infrastructure talks to uyedig"
 type = "forbidden"
 source_modules = [
     "mixhound.main", "mixhound.container", "mixhound.config", "mixhound.api", "mixhound.agents",
     "mixhound.tools", "mixhound.services", "mixhound.memory", "mixhound.models",
 ]
-forbidden_modules = ["deadwax"]
-# Only direct imports: the container reaches deadwax through the infrastructure adapter.
+forbidden_modules = ["uyedig"]
+# Only direct imports: the container reaches uyedig through the infrastructure adapter.
 allow_indirect_imports = true
 
 [[tool.importlinter.contracts]]

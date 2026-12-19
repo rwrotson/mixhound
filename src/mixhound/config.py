@@ -77,20 +77,20 @@ class HttpSettings(BaseModel):
     )
 
 
-class DeadwaxSettings(BaseModel):
-    """Track lookups through deadwax; its cache lives under the data directory."""
+class UyedigSettings(BaseModel):
+    """Track lookups through uyedig; its cache lives under the data directory."""
 
     contact: str = Field(
-        default="https://github.com/rwrotson/mixhound",
+        default="https://github.com/uye-ltd/mixhound",
         description="Contact URL or address sent to catalogs in the User-Agent",
     )
     adapter_timeout: float = Field(
-        default=30.0, gt=0, description="Seconds one deadwax source may take"
+        default=30.0, gt=0, description="Seconds one uyedig source may take"
     )
     sources: list[str] | None = Field(
-        default=None, description="Sources deadwax may ask; unset uses mixhound catalog defaults"
+        default=None, description="Sources uyedig may ask; unset uses mixhound catalog defaults"
     )
-    cache_enabled: bool = Field(default=True, description="Cache deadwax responses on disk")
+    cache_enabled: bool = Field(default=True, description="Cache uyedig responses on disk")
     lastfm_api_key: SecretStr | None = Field(default=None, description="Last.fm API key")
     discogs_token: SecretStr | None = Field(
         default=None, description="Discogs personal token; needed for Discogs search"
@@ -274,7 +274,7 @@ class Settings(BaseSettings):
     log: LogSettings = Field(default_factory=LogSettings)
     api: ApiSettings = Field(default_factory=ApiSettings)
     http: HttpSettings = Field(default_factory=HttpSettings)
-    deadwax: DeadwaxSettings = Field(default_factory=DeadwaxSettings)
+    uyedig: UyedigSettings = Field(default_factory=UyedigSettings)
     search: SearchSettings = Field(default_factory=SearchSettings)
     llm: LlmSettings = Field(default_factory=LlmSettings)
     reading: ReadingSettings = Field(default_factory=ReadingSettings)

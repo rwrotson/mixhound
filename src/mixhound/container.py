@@ -13,7 +13,7 @@ from mixhound.agents.runner import PydanticResearchAgents
 from mixhound.config import ObservabilitySettings, SearchSettings, Settings
 from mixhound.infrastructure.cache import DiskCache, MemoryCache
 from mixhound.infrastructure.cached_pages import CachedPages
-from mixhound.infrastructure.catalogs.deadwax import DEFAULT_SOURCES, open_catalog
+from mixhound.infrastructure.catalogs.uyedig import DEFAULT_SOURCES, open_catalog
 from mixhound.infrastructure.ffmpeg import FfmpegDecoder
 from mixhound.infrastructure.http import FetchPolicy, PageFetcher, open_http_client
 from mixhound.infrastructure.langfuse import LangfuseTrace
@@ -136,7 +136,7 @@ def open_repositories(settings: Settings) -> Repositories:
 
 def providers_status(settings: Settings, *, search: WebSearch | None, audio: bool) -> ProvidersOut:
     """What the process is configured to use, without revealing any key."""
-    deadwax = settings.deadwax
+    uyedig = settings.uyedig
     return ProvidersOut(
         model=settings.llm.model,
         helper_model=settings.llm.helper_model,
@@ -144,11 +144,11 @@ def providers_status(settings: Settings, *, search: WebSearch | None, audio: boo
         web_search=search is not None,
         audio=audio,
         catalog_keys={
-            "lastfm": deadwax.lastfm_api_key is not None,
-            "discogs": deadwax.discogs_token is not None,
-            "youtube": deadwax.youtube_api_key is not None,
-            "spotify": deadwax.spotify_client_id is not None
-            and deadwax.spotify_client_secret is not None,
+            "lastfm": uyedig.lastfm_api_key is not None,
+            "discogs": uyedig.discogs_token is not None,
+            "youtube": uyedig.youtube_api_key is not None,
+            "spotify": uyedig.spotify_client_id is not None
+            and uyedig.spotify_client_secret is not None,
         },
     )
 
@@ -189,7 +189,7 @@ async def _open_search(
 def _trace_secrets(settings: Settings) -> tuple[str, ...]:
     secrets = tuple(
         value.get_secret_value()
-        for group in (settings.llm, settings.deadwax, settings.search, settings.observability)
+        for group in (settings.llm, settings.uyedig, settings.search, settings.observability)
         for value in vars(group).values()
         if isinstance(value, SecretStr)
     )
@@ -257,7 +257,7 @@ async def open_container(settings: Settings) -> AsyncIterator[Container]:
             else MemoryCache()
         )
         catalog = await stack.enter_async_context(
-            open_catalog(settings.deadwax, settings.data_dir, cache)
+            open_catalog(settings.uyedig, settings.data_dir, cache)
         )
         search = await _open_search(settings.search, cache, stack)
         owner = settings.storage.backend == "memory" or stack.enter_context(
@@ -283,7 +283,7 @@ async def open_container(settings: Settings) -> AsyncIterator[Container]:
         agents = PydanticResearchAgents(models, Toolbox(pages, catalog, search, condenser, cache))
         repositories = open_repositories(settings)
         research_contexts = ResearchContextService(repositories.research_contexts)
-        catalog_sources = settings.deadwax.sources
+        catalog_sources = settings.uyedig.sources
         discovery = DiscoveryExecutor(
             Seeder(
                 catalog,

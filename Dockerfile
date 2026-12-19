@@ -9,7 +9,7 @@ ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_PYTHON_DOWNLOADS=0 PYTHONUNBUFFER
 
 # Keep dependency installation cached across source-only changes.
 FROM base AS builder
-# uv clones the deadwax git dependency.
+# uv clones the uyedig git dependency.
 RUN apt-get update && apt-get install --yes --no-install-recommends git \
     && rm -rf /var/lib/apt/lists/*
 RUN --mount=type=cache,target=/root/.cache/uv \
@@ -24,7 +24,7 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 FROM base AS development
 ENV PATH="/app/.venv/bin:$PATH"
 # ffmpeg decodes preview clips for audio similarity.
-# git lets uv clone the deadwax git dependency.
+# git lets uv clone the uyedig git dependency.
 RUN apt-get update && apt-get install --yes --no-install-recommends ffmpeg git \
     && rm -rf /var/lib/apt/lists/*
 RUN --mount=type=cache,target=/root/.cache/uv \

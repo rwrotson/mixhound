@@ -299,5 +299,5 @@ class ProvidersOut(BaseModel):
     fallback_model: str | None
     web_search: bool
     audio: bool
-    # Whether each optional deadwax source has its key.
+    # Whether each optional uyedig source has its key.
     catalog_keys: dict[str, bool]

@@ -2,14 +2,14 @@ from pathlib import Path
 
 import pytest
 
-from mixhound.config import DeadwaxSettings
-from mixhound.infrastructure.catalogs.deadwax import open_catalog
+from mixhound.config import UyedigSettings
+from mixhound.infrastructure.catalogs.uyedig import open_catalog
 
 pytestmark = [pytest.mark.live, pytest.mark.enable_socket, pytest.mark.timeout(120)]
 
 
 async def test_a_known_recording_is_confirmed_with_leads(tmp_path: Path) -> None:
-    settings = DeadwaxSettings(
+    settings = UyedigSettings(
         sources=["musicbrainz", "itunes", "listenbrainz"], cache_enabled=False
     )
 

@@ -6,14 +6,13 @@ from typing import Protocol
 from urllib.parse import urlsplit
 
 import structlog
-from deadwax import (
+from pydantic import TypeAdapter
+from uyedig import (
     AlbumQuery,
     ArtistIdentity,
     ArtistQuery,
     Capability,
     CatalogExpansion,
-    Deadwax,
-    DeadwaxError,
     Dossier,
     Entity,
     EntityKind,
@@ -34,12 +33,13 @@ from deadwax import (
     Request,
     TrackQuery,
     UnresolvedQuery,
+    Uyedig,
+    UyedigError,
     VersionKind,
     WorkPerformance,
 )
-from pydantic import TypeAdapter
 
-from mixhound.config import DeadwaxSettings
+from mixhound.config import UyedigSettings
 from mixhound.services.cache import CacheSpace, fingerprint, refreshing, remember, typed_codec
 from mixhound.services.identity import normalize, recording_title_and_version
 from mixhound.services.ports import (
@@ -80,7 +80,7 @@ UNAVAILABLE = frozenset(
     {ErrorKind.FAILED, ErrorKind.TIMEOUT, ErrorKind.BLOCKED, ErrorKind.RATE_LIMITED}
 )
 
-# Keep the original selection for unconfigured installations across deadwax upgrades.
+# Keep the original selection for unconfigured installations across uyedig upgrades.
 DEFAULT_SOURCES = (
     "musicbrainz",
     "itunes",
@@ -202,8 +202,8 @@ MEMBER_RELATION = "member of band"
 ID_KINDS = {kind.value: kind for kind in IdKind}
 
 
-def lookup_config(settings: DeadwaxSettings, data_dir: Path) -> LookupConfig:
-    """Map mixhound settings to the deadwax configuration."""
+def lookup_config(settings: UyedigSettings, data_dir: Path) -> LookupConfig:
+    """Map mixhound settings to the uyedig configuration."""
     secrets = {
         "lastfm": {"api_key": settings.lastfm_api_key},
         "discogs": {"token": settings.discogs_token},
@@ -215,7 +215,7 @@ def lookup_config(settings: DeadwaxSettings, data_dir: Path) -> LookupConfig:
     }
     values: dict[str, object] = {
         "http": {"contact": settings.contact},
-        "cache": {"enabled": settings.cache_enabled, "path": data_dir / "deadwax-cache"},
+        "cache": {"enabled": settings.cache_enabled, "path": data_dir / "uyedig-cache"},
         "adapter_timeout": settings.adapter_timeout,
         "default_sources": DEFAULT_SOURCES if settings.sources is None else tuple(settings.sources),
         "sources": {
@@ -228,13 +228,13 @@ def lookup_config(settings: DeadwaxSettings, data_dir: Path) -> LookupConfig:
 
 @asynccontextmanager
 async def open_catalog(
-    settings: DeadwaxSettings, data_dir: Path, cache: Cache | None = None
-) -> AsyncIterator[DeadwaxCatalog]:
-    """Open the deadwax client shared by every lookup of the process."""
+    settings: UyedigSettings, data_dir: Path, cache: Cache | None = None
+) -> AsyncIterator[UyedigCatalog]:
+    """Open the uyedig client shared by every lookup of the process."""
     uncached = settings.model_copy(update={"cache_enabled": False})
     async with (
-        Deadwax(lookup_config(settings, data_dir)) as client,
-        Deadwax(lookup_config(uncached, data_dir)) as fresh,
+        Uyedig(lookup_config(settings, data_dir)) as client,
+        Uyedig(lookup_config(uncached, data_dir)) as fresh,
     ):
         signature = fingerprint(
             settings.sources,
@@ -248,7 +248,7 @@ async def open_catalog(
                 (*(DEFAULT_SOURCES if settings.sources is None else settings.sources), "nts")
             )
         )
-        yield DeadwaxCatalog(
+        yield UyedigCatalog(
             client,
             fresh=fresh,
             cache=cache if settings.cache_enabled else None,
@@ -259,7 +259,7 @@ async def open_catalog(
 
 def _query(artist: str, title: str, version: str | None, isrc: str | None) -> TrackQuery:
     title, version = recording_title_and_version(title, version)
-    # deadwax reads the version from the title, as catalogs print it.
+    # uyedig reads the version from the title, as catalogs print it.
     if version and version.casefold() not in title.casefold():
         title = f"{title} ({version})"
     ids = {IdKind.ISRC: isrc} if isrc else {}
@@ -304,8 +304,8 @@ class DossierLookup(Protocol):
         ...
 
 
-class DeadwaxCatalog:
-    """The track catalog backed by one long-lived deadwax client."""
+class UyedigCatalog:
+    """The track catalog backed by one long-lived uyedig client."""
 
     def __init__(
         self,
@@ -410,7 +410,7 @@ class DeadwaxCatalog:
                 result = await client.release_tracklist(kind, identifier.value, limit=limit)
         except InvalidQueryError:
             return None
-        except DeadwaxError as failure:
+        except UyedigError as failure:
             raise CatalogUnavailableError(str(failure)) from failure
         for problem in result.errors:
             log.debug(
@@ -439,7 +439,7 @@ class DeadwaxCatalog:
     async def _lookup(self, request: Request, *, deep: bool = False) -> Dossier | None:
         try:
             dossier = await self._request(request, deep=deep)
-        except DeadwaxError as failure:
+        except UyedigError as failure:
             raise CatalogUnavailableError(str(failure)) from failure
         for problem in dossier.errors:
             log.debug(
@@ -469,7 +469,7 @@ class DeadwaxCatalog:
         if isinstance(request.query, UnresolvedQuery):
             url = urlsplit(request.query.url)
             private = bool(url.query or url.username)
-        space = CacheSpace("deadwax-v0.3-dossier-v1", None, private=private)
+        space = CacheSpace("uyedig-v0.10-dossier-v1", None, private=private)
         key = fingerprint(
             self.signature,
             *(("deep-nts-v1",) if deep else ()),
