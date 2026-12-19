@@ -209,3 +209,28 @@ def test_known_credentials_are_redacted_in_console_and_file(
     console = json.loads(capsys.readouterr().err)
     file = json.loads((tmp_path / "mixhound.log").read_text())
     assert console["event"] == file["event"] == "provider failed: [redacted] [redacted]"
+
+
+@pytest.mark.parametrize("output", ["json", "console"])
+def test_request_urls_are_logged_without_credentials(
+    output: str,
+    tmp_path: Path,
+    clean_root_logger: logging.Logger,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    _ = clean_root_logger
+    setup_logging(
+        LogSettings.model_validate({"dir": tmp_path, "format": output}), secrets=("p/a+s=s",)
+    )
+    log = logging.getLogger("httpx")
+
+    log.info("HTTP Request: GET %s", "https://a.example/v3?part=x&key=unlisted-1&q=song")
+    log.info("HTTP Request: GET %s", "https://b.example/2.0?api_key=unlisted-2&format=json")
+    log.info("HTTP Request: GET %s", "https://c.example/?client=p%2Fa%2Bs%3Ds&monkey=banana")
+
+    for text in ((tmp_path / "mixhound.log").read_text(), capsys.readouterr().err):
+        assert "unlisted" not in text
+        assert "p%2Fa" not in text
+        assert "q=song" in text
+        assert "format=json" in text
+        assert "monkey=banana" in text
