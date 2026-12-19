@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## v0.2.1 (2026-12-19)
+
+### Fix
+
+- **logs**: redact key parameters and percent-encoded secrets
+
 ## v0.2.0 (2026-12-19)
 
 ### BREAKING CHANGE
